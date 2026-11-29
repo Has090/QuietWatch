@@ -1,0 +1,8 @@
+stages:
+  unzip_data:
+    cmd: python src/unzip_data.py
+    deps:
+      - data/raw/scenarios_zips
+      - src/unzip_data.py
+    outs:
+      - data/interim/scenarios

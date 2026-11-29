@@ -1,0 +1,20 @@
+schema: '2.0'
+stages:
+  unzip_data:
+    cmd: python src/unzip_data.py
+    deps:
+    - path: data/raw/scenarios_zips
+      hash: md5
+      md5: b220a39b5c69d2c11366bdcfca56184e.dir
+      size: 857701064
+      nfiles: 60
+    - path: src/unzip_data.py
+      hash: md5
+      md5: 1aa2cc5027b6c3823958efa64f74440f
+      size: 306
+    outs:
+    - path: data/interim/scenarios
+      hash: md5
+      md5: 973a7caa8c0177e4aa6c82b0be8c5494.dir
+      size: 853757536
+      nfiles: 30102

@@ -1,0 +1,6 @@
+outs:
+- md5: b220a39b5c69d2c11366bdcfca56184e.dir
+  size: 857701064
+  nfiles: 60
+  hash: md5
+  path: scenarios_zips

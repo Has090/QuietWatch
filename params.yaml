@@ -2,8 +2,17 @@ features:
   window_sec: 3
   stride_sec: 1
   frame_skip: 2
+  assumed_fps: 10
 train:
   model: random_forest
   n_estimators: 200
+  max_depth: 12
+  min_samples_leaf: 3
+  class_weight: balanced
+  threshold: 0.8
+  random_state: 42
 gate:
   max_latency_ms: 250
+  min_f1: 0.9
+  max_fpr: 0.1
+

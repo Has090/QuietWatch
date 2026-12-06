@@ -5,4 +5,57 @@ stages:
       - data/raw/scenarios_zips
       - src/unzip_data.py
     outs:
+      - data/interim/scenarios:
+          cache: false
+  build_labels:
+    cmd: python src/build_frame_labels.py
+    deps:
       - data/interim/scenarios
+      - src/build_frame_labels.py
+    outs:
+      - data/interim/frame_labels.csv
+  extract_features:
+    cmd: python -m src.extract_features
+    deps:
+      - data/interim/scenarios
+      - data/interim/frame_labels.csv
+      - models/pretrained
+      - app/pipeline.py
+      - src/extract_features.py
+    params:
+      - features.window_sec
+      - features.stride_sec
+      - features.frame_skip
+      - features.assumed_fps
+    outs:
+      - data/features/mediapipe_frames.csv
+      - data/features/mediapipe_windows.csv
+      - data/features/extract_stats.json
+  train_head:
+    cmd: python -m src.train_head
+    deps:
+      - data/features/mediapipe_windows.csv
+      - src/train_head.py
+    params:
+      - train
+    outs:
+      - models/head.pkl
+      - models/baseline_stats.json:
+          cache: false
+  evaluate:
+    cmd: python -m src.evaluate
+    deps:
+      - data/features/mediapipe_windows.csv
+      - data/features/extract_stats.json
+      - models/head.pkl
+      - src/evaluate.py
+      - src/train_head.py
+    params:
+      - train
+      - features
+    metrics:
+      - metrics.json:
+          cache: false
+    outs:
+      - reports/mediapipe_eval.txt:
+          cache: false

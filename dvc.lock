@@ -18,3 +18,141 @@ stages:
       md5: 973a7caa8c0177e4aa6c82b0be8c5494.dir
       size: 853757536
       nfiles: 30102
+  build_labels:
+    cmd: python src/build_frame_labels.py
+    deps:
+    - path: data/interim/scenarios
+      hash: md5
+      md5: 973a7caa8c0177e4aa6c82b0be8c5494.dir
+      size: 853757536
+      nfiles: 30102
+    - path: src/build_frame_labels.py
+      hash: md5
+      md5: ed807a1200dfd817b12300328819c6fa
+      size: 1544
+    outs:
+    - path: data/interim/frame_labels.csv
+      hash: md5
+      md5: 859b6e0a923d874b86b5f104f0bd46cf
+      size: 591202
+  extract_features:
+    cmd: python -m src.extract_features
+    deps:
+    - path: app/pipeline.py
+      hash: md5
+      md5: a59387f1b8bdcce0a442e423f81c8bdc
+      size: 8841
+    - path: data/interim/frame_labels.csv
+      hash: md5
+      md5: 859b6e0a923d874b86b5f104f0bd46cf
+      size: 591202
+    - path: data/interim/scenarios
+      hash: md5
+      md5: 973a7caa8c0177e4aa6c82b0be8c5494.dir
+      size: 853757536
+      nfiles: 30102
+    - path: models/pretrained
+      hash: md5
+      md5: 63a7a1dfe49ff78045bcc52588989225.dir
+      size: 3758596
+      nfiles: 1
+    - path: src/extract_features.py
+      hash: md5
+      md5: 1be6a6181c727b2b6960739664cb3496
+      size: 5197
+    params:
+      params.yaml:
+        features.assumed_fps: 10
+        features.frame_skip: 2
+        features.stride_sec: 1
+        features.window_sec: 3
+    outs:
+    - path: data/features/extract_stats.json
+      hash: md5
+      md5: 5840d90a9b081f6466aaa40de509d988
+      size: 346
+    - path: data/features/mediapipe_frames.csv
+      hash: md5
+      md5: 13db1194ca043e68e7ecb6d4efe89ab2
+      size: 4047918
+    - path: data/features/mediapipe_windows.csv
+      hash: md5
+      md5: bf84af223889471f130ec9aa17a45316
+      size: 2527021
+  train_head:
+    cmd: python -m src.train_head
+    deps:
+    - path: data/features/mediapipe_windows.csv
+      hash: md5
+      md5: bf84af223889471f130ec9aa17a45316
+      size: 2527021
+    - path: src/train_head.py
+      hash: md5
+      md5: 8a2d7fca2ea2715dd9c3448c9998cf56
+      size: 3380
+    params:
+      params.yaml:
+        train:
+          model: random_forest
+          n_estimators: 200
+          max_depth: 12
+          min_samples_leaf: 3
+          class_weight: balanced
+          threshold: 0.8
+          random_state: 42
+    outs:
+    - path: models/baseline_stats.json
+      hash: md5
+      md5: af672900379b182cb0d08736d8128d8b
+      size: 7919
+    - path: models/head.pkl
+      hash: md5
+      md5: b9d9c2f715f62449cdda4da180da02db
+      size: 757437
+  evaluate:
+    cmd: python -m src.evaluate
+    deps:
+    - path: data/features/extract_stats.json
+      hash: md5
+      md5: 5840d90a9b081f6466aaa40de509d988
+      size: 346
+    - path: data/features/mediapipe_windows.csv
+      hash: md5
+      md5: bf84af223889471f130ec9aa17a45316
+      size: 2527021
+    - path: models/head.pkl
+      hash: md5
+      md5: b9d9c2f715f62449cdda4da180da02db
+      size: 757437
+    - path: src/evaluate.py
+      hash: md5
+      md5: bc3d27ed76cb94e4ec026fc92ce1a9a1
+      size: 6873
+    - path: src/train_head.py
+      hash: md5
+      md5: 8a2d7fca2ea2715dd9c3448c9998cf56
+      size: 3380
+    params:
+      params.yaml:
+        features:
+          window_sec: 3
+          stride_sec: 1
+          frame_skip: 2
+          assumed_fps: 10
+        train:
+          model: random_forest
+          n_estimators: 200
+          max_depth: 12
+          min_samples_leaf: 3
+          class_weight: balanced
+          threshold: 0.8
+          random_state: 42
+    outs:
+    - path: metrics.json
+      hash: md5
+      md5: f3d569d34a7bb4804d337306fbe36060
+      size: 627
+    - path: reports/mediapipe_eval.txt
+      hash: md5
+      md5: 0f6fa8986adea6724a6d6cc3cb9c7d7c
+      size: 1459

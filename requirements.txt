@@ -1,0 +1,13 @@
+flask
+gunicorn
+numpy
+pandas
+scikit-learn
+opencv-python-headless
+onnxruntime
+mediapipe
+mlflow
+dagshub
+dvc
+pytest
+python-dotenv

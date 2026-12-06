@@ -1,0 +1,5 @@
+[core]
+    remote = dagshub
+['remote "dagshub"']
+    url = https://dagshub.com/daud77245/QuietWatch.dvc
+    read_timeout = 300

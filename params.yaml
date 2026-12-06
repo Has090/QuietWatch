@@ -1,0 +1,9 @@
+features:
+  window_sec: 3
+  stride_sec: 1
+  frame_skip: 2
+train:
+  model: random_forest
+  n_estimators: 200
+gate:
+  max_latency_ms: 250

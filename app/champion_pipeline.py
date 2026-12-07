@@ -1,9 +1,10 @@
-"""Champion ONNX pipeline: YOLOv8n-face + 6DRepNet360 + L2CS-Net + flagging head."""
+"""Champion ONNX pipeline: YOLOv8n-face + 6DRepNet360 + L2CS-Net + multi-person ID tracking."""
 
 from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,25 @@ def build_champion_frame_features(
     }
 
 
+def describe_movement(yaw_deg: float, pitch_deg: float, gaze_yaw_deg: float, gaze_pitch_deg: float) -> str:
+    """Return a concise human-readable head/gaze movement cue."""
+    cues: list[str] = []
+    if yaw_deg <= -15.0:
+        cues.append("Head Left")
+    elif yaw_deg >= 15.0:
+        cues.append("Head Right")
+    if pitch_deg >= 14.0:
+        cues.append("Head Down")
+    elif pitch_deg <= -14.0:
+        cues.append("Head Up")
+    if not cues:
+        if abs(gaze_yaw_deg) >= 18.0:
+            cues.append("Gaze Side")
+        elif abs(gaze_pitch_deg) >= 18.0:
+            cues.append("Gaze Down/Up")
+    return " + ".join(cues) if cues else "Centered"
+
+
 def aggregate_champion_window(frame_rows: list[dict[str, float]] | pd.DataFrame) -> dict[str, float]:
     """Aggregate per-frame champion features into a fixed-length sliding-window vector."""
     df = pd.DataFrame(frame_rows) if not isinstance(frame_rows, pd.DataFrame) else frame_rows
@@ -104,6 +124,102 @@ def aggregate_champion_window(frame_rows: list[dict[str, float]] | pd.DataFrame)
 def _softmax(x: np.ndarray) -> np.ndarray:
     e = np.exp(x - np.max(x, axis=1, keepdims=True))
     return e / np.sum(e, axis=1, keepdims=True)
+
+
+def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    denom = area_a + area_b - inter
+    return inter / denom if denom > 1e-6 else 0.0
+
+
+class PersonTracker:
+    """Assigns persistent IDs (ID-1, ID-2, ...) and 5-second rolling histories to detected faces."""
+
+    def __init__(self, window_len: int = 5) -> None:
+        self.window_len = max(1, int(window_len))
+        self._next_id = 1
+        self._last_boxes: dict[str, tuple[float, float, float, float]] = {}
+        self.histories: dict[str, deque[dict[str, float]]] = {}
+
+    def assign(self, boxes: list[tuple[float, float, float, float]]) -> list[str]:
+        """Match current-frame normalized boxes to existing person IDs."""
+        assigned: list[str] = []
+        used: set[str] = set()
+        for box in boxes:
+            cx, cy = 0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])
+            best_pid: str | None = None
+            best_score = -1.0
+            for pid, prev in self._last_boxes.items():
+                if pid in used:
+                    continue
+                iou = _box_iou(box, prev)
+                pcx, pcy = 0.5 * (prev[0] + prev[2]), 0.5 * (prev[1] + prev[3])
+                dist = math.hypot(cx - pcx, cy - pcy)
+                if iou >= 0.15 or dist <= 0.22:
+                    score = iou + max(0.0, 0.25 - dist)
+                    if score > best_score:
+                        best_score = score
+                        best_pid = pid
+            if best_pid is None:
+                best_pid = f"ID-{self._next_id}"
+                self._next_id += 1
+                self.histories[best_pid] = deque(maxlen=self.window_len)
+            used.add(best_pid)
+            self._last_boxes[best_pid] = box
+            assigned.append(best_pid)
+        return assigned
+
+
+def draw_annotated_frame(bgr: np.ndarray, detections: list[dict[str, Any]], timestamp_sec: float | None = None) -> np.ndarray:
+    """Draw person IDs, green/red bounding boxes, movement cues, and head-direction arrows."""
+    vis = bgr.copy()
+    h, w = vis.shape[:2]
+
+    if timestamp_sec is not None:
+        stamp = f"QuietWatch | t={timestamp_sec:05.1f}s | Persons: {len(detections)}"
+        cv2.rectangle(vis, (12, 10), (390, 40), (56, 34, 19), -1)  # Navy #132238 in BGR
+        cv2.putText(vis, stamp, (20, 31), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+
+    for det in detections:
+        box = det.get("box")
+        if not box:
+            continue
+        x1, y1, x2, y2 = [int(v) for v in (box[0] * w, box[1] * h, box[2] * w, box[3] * h)]
+        flagged = bool(det.get("flagged", False))
+        color = (79, 83, 217) if flagged else (102, 158, 47)  # Coral #d9534f vs Green #2f9e66 (BGR)
+
+        cv2.rectangle(vis, (x1, y1), (x2, y2), color, 3)
+
+        pid = det.get("person_id", "ID-1")
+        status_txt = "FLAGGED" if flagged else "NORMAL"
+        prob = float(det.get("probability", 0.0))
+        top_text = f"{pid} | {status_txt} ({prob:.2f})"
+        (tw, th), _ = cv2.getTextSize(top_text, cv2.FONT_HERSHEY_SIMPLEX, 0.58, 2)
+        ty1 = max(0, y1 - th - 10)
+        cv2.rectangle(vis, (x1, ty1), (min(w, x1 + tw + 12), ty1 + th + 10), color, -1)
+        cv2.putText(vis, top_text, (x1 + 6, ty1 + th + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (255, 255, 255), 2, cv2.LINE_AA)
+
+        yaw = float(det.get("yaw_deg", 0.0))
+        pitch = float(det.get("pitch_deg", 0.0))
+        cue = det.get("movement", "Centered")
+        bot_text = f"Yaw:{yaw:+.0f} Pitch:{pitch:+.0f} | {cue}"
+        (bw, bh), _ = cv2.getTextSize(bot_text, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+        by1 = min(h - bh - 8, y2 + 4)
+        cv2.rectangle(vis, (x1, by1), (min(w, x1 + bw + 10), by1 + bh + 8), (56, 34, 19), -1)
+        cv2.putText(vis, bot_text, (x1 + 5, by1 + bh + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
+
+        # Draw head-pose movement arrow from face center.
+        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+        arrow_len = max(28, int(0.35 * (x2 - x1)))
+        dx = int(arrow_len * math.sin(math.radians(yaw)))
+        dy = int(arrow_len * math.sin(math.radians(pitch)))
+        cv2.arrowedLine(vis, (cx, cy), (cx + dx, cy + dy), color, 3, tipLength=0.35)
+
+    return vis
 
 
 class ChampionONNXExtractor:
@@ -140,50 +256,72 @@ class ChampionONNXExtractor:
         )
         self._bins = np.arange(90, dtype=np.float32)
 
-    def extract_bgr(self, bgr: np.ndarray) -> tuple[dict[str, float], tuple[float, float, float, float] | None]:
-        """Extract features and normalized face box (x1, y1, x2, y2) from a BGR frame."""
+    def extract_all_faces_bgr(
+        self, bgr: np.ndarray, conf_thresh: float = 0.35
+    ) -> list[tuple[dict[str, float], tuple[float, float, float, float]]]:
+        """Detect all faces in a BGR frame and return (features, box_norm) sorted left-to-right."""
         h, w = bgr.shape[:2]
-        res = self.yolo.predict(bgr, verbose=False)[0]
+        res = self.yolo.predict(bgr, conf=conf_thresh, verbose=False)[0]
         if res.boxes is None or len(res.boxes) == 0:
-            return zero_champion_frame_features(), None
+            return []
 
-        best_idx = int(torch.argmax(res.boxes.conf).item())
-        conf = float(res.boxes.conf[best_idx].item())
-        x1, y1, x2, y2 = res.boxes.xyxy[best_idx].cpu().numpy().tolist()
-        ix1, iy1 = max(0, int(x1)), max(0, int(y1))
-        ix2, iy2 = min(w, int(x2)), min(h, int(y2))
-        if ix2 - ix1 < 8 or iy2 - iy1 < 8:
-            return zero_champion_frame_features(), None
+        raw_dets: list[tuple[float, float, float, float, float]] = []
+        boxes_xyxy = res.boxes.xyxy.cpu().numpy()
+        confs = res.boxes.conf.cpu().numpy()
+        for box, conf in zip(boxes_xyxy, confs):
+            ix1, iy1 = max(0, int(box[0])), max(0, int(box[1]))
+            ix2, iy2 = min(w, int(box[2])), min(h, int(box[3]))
+            if ix2 - ix1 >= 12 and iy2 - iy1 >= 12:
+                raw_dets.append((ix1, iy1, ix2, iy2, float(conf)))
 
-        crop_rgb = cv2.cvtColor(bgr[iy1:iy2, ix1:ix2], cv2.COLOR_BGR2RGB)
-        pil_rgb = Image.fromarray(crop_rgb)
+        raw_dets.sort(key=lambda d: d[0])
+        if not raw_dets:
+            return []
 
-        x6d = self.tfm6d(pil_rgb).unsqueeze(0).numpy()
+        batch_6d: list[np.ndarray] = []
+        batch_l2: list[np.ndarray] = []
+        for ix1, iy1, ix2, iy2, _ in raw_dets:
+            crop_rgb = cv2.cvtColor(bgr[iy1:iy2, ix1:ix2], cv2.COLOR_BGR2RGB)
+            pil_rgb = Image.fromarray(crop_rgb)
+            batch_6d.append(self.tfm6d(pil_rgb).numpy())
+            batch_l2.append(self.tfml2(pil_rgb).numpy())
+
+        x6d = np.stack(batch_6d, axis=0)
         rot = self.rep_sess.run(None, {"input": x6d})[0]
-        euler = (compute_euler_angles_from_rotation_matrices(torch.from_numpy(rot))[0] * 180.0 / np.pi).tolist()
-        pitch_deg, yaw_deg, roll_deg = float(euler[0]), float(euler[1]), float(euler[2])
+        eulers = (compute_euler_angles_from_rotation_matrices(torch.from_numpy(rot)) * 180.0 / np.pi).numpy()
 
-        xl2 = self.tfml2(pil_rgb).unsqueeze(0).numpy()
+        xl2 = np.stack(batch_l2, axis=0)
         gp, gy = self.l2_sess.run(None, {"input": xl2})
-        gaze_pitch = float(np.sum(_softmax(gp) * self._bins, axis=1)[0] * 4.0 - 180.0)
-        gaze_yaw = float(np.sum(_softmax(gy) * self._bins, axis=1)[0] * 4.0 - 180.0)
+        gaze_pitches = np.sum(_softmax(gp) * self._bins, axis=1) * 4.0 - 180.0
+        gaze_yaws = np.sum(_softmax(gy) * self._bins, axis=1) * 4.0 - 180.0
 
-        box_norm = (
-            float(np.clip(ix1 / w, 0.0, 1.0)),
-            float(np.clip(iy1 / h, 0.0, 1.0)),
-            float(np.clip(ix2 / w, 0.0, 1.0)),
-            float(np.clip(iy2 / h, 0.0, 1.0)),
-        )
-        feats = build_champion_frame_features(
-            box_norm=box_norm,
-            conf=conf,
-            pitch_deg=pitch_deg,
-            yaw_deg=yaw_deg,
-            roll_deg=roll_deg,
-            gaze_pitch_deg=gaze_pitch,
-            gaze_yaw_deg=gaze_yaw,
-        )
-        return feats, box_norm
+        results: list[tuple[dict[str, float], tuple[float, float, float, float]]] = []
+        for i, (ix1, iy1, ix2, iy2, conf) in enumerate(raw_dets):
+            box_norm = (
+                float(np.clip(ix1 / w, 0.0, 1.0)),
+                float(np.clip(iy1 / h, 0.0, 1.0)),
+                float(np.clip(ix2 / w, 0.0, 1.0)),
+                float(np.clip(iy2 / h, 0.0, 1.0)),
+            )
+            feats = build_champion_frame_features(
+                box_norm=box_norm,
+                conf=conf,
+                pitch_deg=float(eulers[i, 0]),
+                yaw_deg=float(eulers[i, 1]),
+                roll_deg=float(eulers[i, 2]),
+                gaze_pitch_deg=float(gaze_pitches[i]),
+                gaze_yaw_deg=float(gaze_yaws[i]),
+            )
+            results.append((feats, box_norm))
+        return results
+
+    def extract_bgr(self, bgr: np.ndarray) -> tuple[dict[str, float], tuple[float, float, float, float] | None]:
+        """Extract features and normalized face box for the highest-confidence face."""
+        all_faces = self.extract_all_faces_bgr(bgr)
+        if not all_faces:
+            return zero_champion_frame_features(), None
+        best = max(all_faces, key=lambda item: item[0]["face_conf"])
+        return best[0], best[1]
 
 
 class ChampionPipeline:
@@ -200,7 +338,7 @@ class ChampionPipeline:
         bundle: dict[str, Any] = joblib.load(head_model_path)
         self.model = bundle["model"]
         self.feature_cols: list[str] = bundle["feature_cols"]
-        self.threshold: float = float(bundle.get("threshold", 0.5))
+        self.threshold: float = float(bundle.get("threshold", 0.8))
 
     def predict_window(self, frame_rows: list[dict[str, float]]) -> dict[str, Any]:
         agg = aggregate_champion_window(frame_rows)
@@ -214,16 +352,53 @@ class ChampionPipeline:
             "face_detected_rate": round(agg["face_detected_rate"], 4),
         }
 
-    def predict_frame(self, bgr: np.ndarray) -> dict[str, Any]:
+    def predict_frame(self, bgr: np.ndarray, tracker: PersonTracker | None = None) -> dict[str, Any]:
+        """Detect all persons in a single BGR frame, assign IDs, and predict normal/flagged."""
         t0 = time.perf_counter()
-        feats, box = self.extractor.extract_bgr(bgr)
-        pred = self.predict_window([feats])
-        latency_ms = (time.perf_counter() - t0) * 1000.0
-        pred["box"] = list(box) if box is not None else None
-        pred["latency_ms"] = round(latency_ms, 2)
-        pred["pitch_deg"] = round(feats["pitch_deg"], 2)
-        pred["yaw_deg"] = round(feats["yaw_deg"], 2)
-        pred["roll_deg"] = round(feats["roll_deg"], 2)
-        pred["gaze_pitch_deg"] = round(feats["gaze_pitch_deg"], 2)
-        pred["gaze_yaw_deg"] = round(feats["gaze_yaw_deg"], 2)
-        return pred
+        faces = self.extractor.extract_all_faces_bgr(bgr)
+        boxes = [box for _, box in faces]
+        pids = tracker.assign(boxes) if tracker is not None else [f"ID-{i + 1}" for i in range(len(faces))]
+
+        persons: list[dict[str, Any]] = []
+        for (feats, box), pid in zip(faces, pids):
+            if tracker is not None:
+                tracker.histories[pid].append(feats)
+                pred = self.predict_window(list(tracker.histories[pid]))
+            else:
+                pred = self.predict_window([feats])
+            persons.append(
+                {
+                    "person_id": pid,
+                    "box": list(box),
+                    **pred,
+                    "pitch_deg": round(feats["pitch_deg"], 1),
+                    "yaw_deg": round(feats["yaw_deg"], 1),
+                    "roll_deg": round(feats["roll_deg"], 1),
+                    "gaze_pitch_deg": round(feats["gaze_pitch_deg"], 1),
+                    "gaze_yaw_deg": round(feats["gaze_yaw_deg"], 1),
+                    "movement": describe_movement(
+                        feats["yaw_deg"], feats["pitch_deg"], feats["gaze_yaw_deg"], feats["gaze_pitch_deg"]
+                    ),
+                }
+            )
+
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if persons:
+            primary = max(persons, key=lambda p: p["probability"])
+            return {**primary, "persons": persons, "latency_ms": latency_ms}
+        return {
+            "person_id": None,
+            "box": None,
+            "label": "normal",
+            "flagged": False,
+            "probability": 0.0,
+            "face_detected_rate": 0.0,
+            "pitch_deg": 0.0,
+            "yaw_deg": 0.0,
+            "roll_deg": 0.0,
+            "gaze_pitch_deg": 0.0,
+            "gaze_yaw_deg": 0.0,
+            "movement": "No Face",
+            "persons": [],
+            "latency_ms": latency_ms,
+        }

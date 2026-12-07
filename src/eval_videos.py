@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import classification_report, confusion_matrix, f1_score, precision_score, recall_score
 
-from app.main import get_pipeline
+from app.champion_pipeline import ChampionPipeline
+from app.pipeline import QuietWatchPipeline
 
 
 def true_label_at(truth_df: pd.DataFrame, t_mid: float) -> str:
@@ -92,7 +93,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     truth = pd.read_csv(args.labels_csv)
-    pipe = get_pipeline(args.backend)
+    pipe = ChampionPipeline() if args.backend == "champion" else QuietWatchPipeline()
     sample_fps = 1.0 if args.backend == "champion" else 2.0
 
     all_true: list[str] = []

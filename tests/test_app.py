@@ -4,18 +4,31 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pandas as pd
 import pytest
 
-from app.main import app
-from app.pipeline import DEFAULT_HEAD_MODEL, DEFAULT_TASK_MODEL
+from app.champion_pipeline import (
+    DEFAULT_CHAMPION_HEAD,
+    DEFAULT_L2CS_ONNX,
+    DEFAULT_REPNET_ONNX,
+    DEFAULT_YOLO_ONNX,
+    PersonTracker,
+)
+from app.main import _summarize_persons, app
+from src.eval_videos import true_label_at
 from src.gate import evaluate_gate
 
 
-def test_index_and_metrics():
+def test_index_health_and_metrics():
     client = app.test_client()
     r = client.get("/")
     assert r.status_code == 200
     assert b"QuietWatch" in r.data
+    assert b"MediaPipe" not in r.data
+
+    h = client.get("/health")
+    assert h.status_code == 200
+    assert h.get_json()["status"] == "ok"
 
     m = client.get("/metrics")
     assert m.status_code == 200
@@ -28,46 +41,86 @@ def test_analyze_endpoints_reject_missing_input():
     client = app.test_client()
     assert client.post("/analyze_frame").status_code == 400
     assert client.post("/analyze_video").status_code == 400
+    assert client.get("/results/nonexistent").status_code == 404
 
 
-def test_analyze_frame_and_video_with_mediapipe():
-    if not (DEFAULT_TASK_MODEL.exists() and DEFAULT_HEAD_MODEL.exists()):
-        pytest.skip("MediaPipe model weights not present")
+def test_person_tracker_and_summary():
+    tracker = PersonTracker(window_len=5)
+    ids1 = tracker.assign([(0.1, 0.2, 0.3, 0.5), (0.6, 0.2, 0.8, 0.5)])
+    ids2 = tracker.assign([(0.11, 0.21, 0.31, 0.51), (0.59, 0.2, 0.79, 0.5)])
+    assert ids1 == ["ID-1", "ID-2"]
+    assert ids2 == ["ID-1", "ID-2"]
+
+    events = [
+        {"second": 0, "person_id": "ID-1", "flagged": False, "probability": 0.2, "yaw_deg": 2.0, "pitch_deg": 1.0},
+        {"second": 1, "person_id": "ID-1", "flagged": True, "probability": 0.9, "yaw_deg": -25.0, "pitch_deg": 5.0},
+        {"second": 2, "person_id": "ID-1", "flagged": True, "probability": 0.88, "yaw_deg": -28.0, "pitch_deg": 6.0},
+        {"second": 3, "person_id": "ID-1", "flagged": False, "probability": 0.3, "yaw_deg": 0.0, "pitch_deg": 0.0},
+        {"second": 4, "person_id": "ID-1", "flagged": True, "probability": 0.85, "yaw_deg": 20.0, "pitch_deg": 12.0},
+    ]
+    summary = _summarize_persons(events)
+    assert len(summary) == 1
+    assert summary[0]["person_id"] == "ID-1"
+    assert summary[0]["times_flagged"] == 2
+    assert summary[0]["flagged_duration_sec"] == 3
+    assert summary[0]["tracked_duration_sec"] == 5
+    assert summary[0]["max_abs_yaw"] == 28.0
+
+
+def test_analyze_frame_and_video_end_to_end():
+    ready = all(
+        p.exists() for p in (DEFAULT_YOLO_ONNX, DEFAULT_REPNET_ONNX, DEFAULT_L2CS_ONNX, DEFAULT_CHAMPION_HEAD)
+    )
+    if not ready:
+        pytest.skip("Champion ONNX models not present")
 
     client = app.test_client()
-    blank = np.zeros((240, 320, 3), dtype=np.uint8)
-    ok, enc = cv2.imencode(".jpg", blank)
+    sample_img = Path("data/interim/scenarios/Scenario 10/S1_00000715.jpg")
+    frame = cv2.imread(str(sample_img)) if sample_img.exists() else np.zeros((240, 320, 3), dtype=np.uint8)
+    ok, enc = cv2.imencode(".jpg", frame)
     assert ok
 
     rf = client.post(
         "/analyze_frame",
-        data={"backend": "mediapipe", "frame": (io.BytesIO(enc.tobytes()), "frame.jpg")},
+        data={"frame": (io.BytesIO(enc.tobytes()), "frame.jpg")},
         content_type="multipart/form-data",
     )
     assert rf.status_code == 200
-    fdata = rf.get_json()
-    assert fdata["label"] in {"normal", "flagged"}
-    assert "latency_ms" in fdata
+    assert "persons" in rf.get_json()
 
+    h, w = frame.shape[:2]
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
         vid_path = Path(tmp.name)
     try:
-        writer = cv2.VideoWriter(str(vid_path), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (320, 240))
+        writer = cv2.VideoWriter(str(vid_path), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (w, h))
         for _ in range(20):
-            writer.write(blank)
+            writer.write(frame)
         writer.release()
 
         with vid_path.open("rb") as fh:
             rv = client.post(
                 "/analyze_video",
-                data={"backend": "mediapipe", "video": (fh, "clip.mp4")},
+                data={"video": (fh, "clip.mp4")},
                 content_type="multipart/form-data",
             )
         assert rv.status_code == 200
         vdata = rv.get_json()
-        assert vdata["total_windows"] >= 1
-        assert len(vdata["windows"]) == vdata["total_windows"]
-        assert vdata["preview_image"].startswith("data:image/jpeg;base64,")
+        assert vdata["results_url"].startswith("/results/")
+        assert vdata["video_url"].startswith("/video/")
+        assert vdata["csv_url"].endswith(".csv")
+
+        page2 = client.get(vdata["results_url"])
+        assert page2.status_code == 200
+        assert b"Annotated Output Video" in page2.data
+
+        vid_resp = client.get(vdata["video_url"])
+        assert vid_resp.status_code == 200
+        assert len(vid_resp.data) > 1000
+        vid_resp.close()
+
+        csv_resp = client.get(vdata["csv_url"])
+        assert csv_resp.status_code == 200
+        assert b"PERSON_SUMMARY" in csv_resp.data
     finally:
         vid_path.unlink(missing_ok=True)
 
@@ -83,9 +136,6 @@ def test_evaluation_gate_pass_and_fail():
 
 
 def test_eval_videos_true_label_lookup():
-    import pandas as pd
-    from src.eval_videos import true_label_at
-
     truth = pd.DataFrame(
         [
             {"video": "c.mp4", "start_sec": 0, "end_sec": 10, "label": "normal"},

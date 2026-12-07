@@ -3,152 +3,337 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QuietWatch — Exam Gaze &amp; Head-Pose Monitor</title>
+  <title>QuietWatch — Exam Head &amp; Gaze Review</title>
   <style>
-    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --green: #22c55e; --red: #ef4444; --accent: #38bdf8; }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
-    .wrap { max-width: 1100px; margin: 0 auto; }
-    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
-    h1 { margin: 0; font-size: 1.5rem; }
-    .sub { color: var(--muted); font-size: 0.9rem; margin: 4px 0 0; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
-    .card { background: var(--card); border-radius: 12px; padding: 18px; border: 1px solid #334155; }
-    .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
-    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-    select, button, input[type="file"] { background: #0f172a; color: var(--text); border: 1px solid #475569; border-radius: 8px; padding: 8px 12px; font-size: 0.9rem; }
-    button { background: var(--accent); color: #0f172a; font-weight: 600; border: none; cursor: pointer; }
-    button.secondary { background: #334155; color: var(--text); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .stage { position: relative; width: 100%; background: #020617; border-radius: 8px; overflow: hidden; min-height: 240px; }
-    video, #overlay, #videoPreview { width: 100%; display: block; border-radius: 8px; }
+    :root {
+      --bg-top: #f7fafd;
+      --bg-bot: #eaf2fa;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --navy: #132238;
+      --slate: #475569;
+      --muted: #64748b;
+      --teal: #0f766e;
+      --teal-soft: #d9f0ee;
+      --green: #2f9e66;
+      --green-soft: #dff5ea;
+      --coral: #d9534f;
+      --coral-soft: #fde2dd;
+      --shadow: 0 10px 28px rgba(19, 34, 56, 0.06);
+    }
+    * { box-sizing: border-box; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: linear-gradient(135deg, var(--bg-top) 0%, var(--bg-bot) 100%);
+      color: var(--navy);
+      padding: 28px 20px 44px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    .hero {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px 34px;
+      box-shadow: var(--shadow);
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 28px;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 820px) { .hero { grid-template-columns: 1fr; } }
+    .eyebrow {
+      color: var(--teal);
+      font-weight: 700;
+      font-size: 0.82rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 12px; font-size: 2.6rem; letter-spacing: -0.02em; color: var(--navy); }
+    .lead { margin: 0 0 18px; font-size: 1.05rem; line-height: 1.55; color: var(--slate); }
+    .meta-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--teal-soft);
+      color: var(--teal);
+    }
+    .preview-card {
+      background: #f8fbff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      text-align: center;
+    }
+    .mock-boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 10px; }
+    .mock-person {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 14px 8px;
+      border: 2.5px solid var(--green);
+    }
+    .mock-person.flagged { border-color: var(--coral); }
+    .avatar {
+      width: 42px; height: 42px; border-radius: 50%;
+      background: #cbd5e1; margin: 0 auto 8px;
+    }
+    .tag {
+      display: inline-block; padding: 3px 9px; border-radius: 999px;
+      font-size: 0.72rem; font-weight: 700;
+    }
+    .tag.normal { background: var(--green-soft); color: var(--green); }
+    .tag.flagged { background: var(--coral-soft); color: var(--coral); }
+    .note { font-size: 0.8rem; color: var(--muted); margin: 6px 0 0; }
+
+    .models-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .model-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      box-shadow: 0 4px 14px rgba(19, 34, 56, 0.04);
+    }
+    .model-card .step { color: var(--teal); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+    .model-card h3 { margin: 4px 0 4px; font-size: 1.02rem; }
+    .model-card p { margin: 0; font-size: 0.85rem; color: var(--slate); }
+
+    .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 20px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px 24px;
+      box-shadow: var(--shadow);
+    }
+    .card h2 { margin: 0 0 8px; font-size: 1.2rem; }
+    .card .desc { margin: 0 0 16px; color: var(--slate); font-size: 0.9rem; }
+    .dropzone {
+      border: 2px dashed #cbd5e1;
+      border-radius: 12px;
+      padding: 24px;
+      text-align: center;
+      background: #f8fafc;
+      margin-bottom: 14px;
+    }
+    input[type="file"] { font-size: 0.9rem; color: var(--navy); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      background: var(--teal); color: #ffffff;
+      border: none; border-radius: 10px;
+      padding: 11px 20px; font-size: 0.95rem; font-weight: 600;
+      cursor: pointer; transition: opacity 0.15s;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn.secondary { background: var(--teal-soft); color: var(--teal); }
+    .status { margin-top: 12px; font-size: 0.88rem; color: var(--slate); min-height: 22px; }
+    .status.error { color: var(--coral); font-weight: 600; }
+
+    .stage {
+      position: relative; width: 100%; background: #0f172a;
+      border-radius: 12px; overflow: hidden; min-height: 220px; margin-top: 12px;
+    }
+    video, #overlay { width: 100%; display: block; }
     #overlay { position: absolute; inset: 0; pointer-events: none; }
-    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 0.8rem; }
-    .normal { background: rgba(34, 197, 94, 0.2); color: var(--green); }
-    .flagged { background: rgba(239, 68, 68, 0.2); color: var(--red); }
-    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.88rem; }
-    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #334155; }
-    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 12px; }
-    .kpi { background: #0f172a; padding: 10px; border-radius: 8px; border: 1px solid #334155; }
-    .kpi .k { color: var(--muted); font-size: 0.75rem; }
-    .kpi .v { font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
-    .status-line { color: var(--muted); font-size: 0.88rem; margin-top: 8px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+    footer {
+      margin-top: 26px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+      font-size: 0.84rem; color: var(--muted);
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header>
+    <section class="hero">
       <div>
+        <div class="eyebrow">MLOps Course Project &middot; Group 19</div>
         <h1>QuietWatch</h1>
-        <p class="sub">Flags head-pose and gaze patterns for human review (in-memory only, no frames stored).</p>
+        <p class="lead">
+          An MLOps pipeline that flags unusual head and gaze behaviour in exam videos, for human review.
+        </p>
+        <div class="meta-pills">
+          <span class="pill">3-Model ONNX Stack</span>
+          <span class="pill">Multi-Person ID Tracking</span>
+          <span class="pill">5s Sliding Windows</span>
+          <span class="pill">Max {{ max_video_sec }}s Video Input</span>
+        </div>
       </div>
-      <div class="row">
-        <label for="backend">Backend:</label>
-        <select id="backend">
-          <option value="mediapipe" {% if not backends.mediapipe %}disabled{% endif %}>MediaPipe (Fast CPU)</option>
-          <option value="champion" {% if not backends.champion %}disabled{% endif %}>Champion ONNX (YOLO + 6DRepNet360 + L2CS)</option>
-        </select>
+      <div class="preview-card">
+        <div class="mock-boxes">
+          <div class="mock-person">
+            <div class="avatar"></div>
+            <span class="tag normal">ID-1 &middot; Normal</span>
+          </div>
+          <div class="mock-person flagged">
+            <div class="avatar"></div>
+            <span class="tag flagged">ID-2 &middot; Flagged</span>
+          </div>
+          <div class="mock-person">
+            <div class="avatar"></div>
+            <span class="tag normal">ID-3 &middot; Normal</span>
+          </div>
+        </div>
+        <p class="note">Boxes only flag behaviour for a human to review. They never decide on their own.</p>
       </div>
-    </header>
+    </section>
 
-    <div class="grid">
-      <section class="card">
-        <h2>1. Live Webcam</h2>
+    <section class="models-strip">
+      <div class="model-card">
+        <div class="step">Stage 1 &middot; Detection</div>
+        <h3>YOLOv8n-face (ONNX)</h3>
+        <p>Detects every student face and tracks persistent IDs (<code>ID-1</code>, <code>ID-2</code>, ...).</p>
+      </div>
+      <div class="model-card">
+        <div class="step">Stage 2 &middot; Head Pose</div>
+        <h3>6DRepNet360 (ONNX)</h3>
+        <p>Estimates 360&deg; head rotation (yaw, pitch, roll) for each tracked student.</p>
+      </div>
+      <div class="model-card">
+        <div class="step">Stage 3 &middot; Eye Gaze</div>
+        <h3>L2CS-Net Gaze360 (ONNX)</h3>
+        <p>Predicts eye gaze direction (yaw &amp; pitch) from each detected face crop.</p>
+      </div>
+      <div class="model-card">
+        <div class="step">Stage 4 &middot; Decision Head</div>
+        <h3>Random Forest (MLflow v2)</h3>
+        <p>Classifies 5-second behaviour windows into green (Normal) or red (Flagged).</p>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h2>Upload Exam Video</h2>
+        <p class="desc">
+          Upload a clip up to <strong>{{ max_video_sec }} seconds</strong>. QuietWatch tracks every person per second,
+          renders an annotated video with green/red boxes and head-movement arrows, and opens the full report page.
+        </p>
+        <div class="dropzone">
+          <input id="videoFile" type="file" accept="video/*">
+        </div>
         <div class="row">
-          <button id="startCam">Start Webcam</button>
-          <button id="stopCam" class="secondary" disabled>Stop</button>
-          <span id="camBadge" class="badge normal">IDLE</span>
+          <button id="uploadBtn" class="btn" {% if not ready %}disabled{% endif %}>Analyze Video &amp; Open Report &rarr;</button>
+        </div>
+        <div id="videoStatus" class="status">
+          {% if not ready %}Champion ONNX models not found. Run <code>python -m src.export_onnx</code> first.{% else %}Ready for video upload (MP4 / WebM / MOV, max {{ max_video_sec }}s).{% endif %}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Live Webcam Preview</h2>
+        <p class="desc">
+          Stream frames directly to the 3-model ONNX pipeline in memory (no frames saved) with live Person IDs and green/red boxes.
+        </p>
+        <div class="row">
+          <button id="startCam" class="btn secondary" {% if not ready %}disabled{% endif %}>Start Webcam</button>
+          <button id="stopCam" class="btn secondary" disabled>Stop</button>
+          <span id="camTag" class="tag normal">IDLE</span>
         </div>
         <div class="stage">
           <video id="webcam" autoplay playsinline muted></video>
           <canvas id="overlay"></canvas>
         </div>
-        <div id="camInfo" class="status-line">Click Start Webcam to stream frames to /analyze_frame.</div>
-      </section>
-
-      <section class="card">
-        <h2>2. Upload Video (Max {{ max_video_sec }}s, 5s Windows)</h2>
-        <div class="row">
-          <input id="videoFile" type="file" accept="video/*">
-          <button id="uploadBtn">Analyze Video</button>
-        </div>
-        <div id="videoStatus" class="status-line">Upload a short clip (up to {{ max_video_sec }} seconds).</div>
-        <img id="videoPreview" alt="" style="display:none; margin-top:10px;">
-        <div id="timelineWrap"></div>
-      </section>
-    </div>
-
-    <section class="card" style="margin-top: 18px;">
-      <h2>3. Live Service Metrics (<code>GET /metrics</code>)</h2>
-      <div class="metrics" id="metricsBox">
-        <div class="kpi"><div class="k">Requests</div><div class="v" id="mReq">0</div></div>
-        <div class="kpi"><div class="k">Flag Rate</div><div class="v" id="mFlag">0%</div></div>
-        <div class="kpi"><div class="k">Avg Latency</div><div class="v" id="mLat">0 ms</div></div>
-        <div class="kpi"><div class="k">Avg FPS</div><div class="v" id="mFps">0</div></div>
-        <div class="kpi"><div class="k">Drift Status</div><div class="v" id="mDrift">ok</div></div>
+        <div id="camInfo" class="status">Click Start Webcam to test live multi-person detection.</div>
       </div>
     </section>
+
+    <footer>
+      <div><strong>QuietWatch</strong> &middot; Ahram Mozzam (23L-0938) &middot; Hassan Raza (23L-3049) &middot; Shahzeb Ghugh (23L-3089)</div>
+      <div>Instructor: Usman Anwer &middot; Course: MLOps &middot; Section: BCS-7B</div>
+    </footer>
   </div>
 
   <script>
+    const uploadBtn = document.getElementById("uploadBtn");
+    const videoFile = document.getElementById("videoFile");
+    const videoStatus = document.getElementById("videoStatus");
+
+    uploadBtn.onclick = async () => {
+      const file = videoFile.files[0];
+      if (!file) {
+        videoStatus.className = "status error";
+        videoStatus.textContent = "Please choose a video file first.";
+        return;
+      }
+      uploadBtn.disabled = true;
+      videoStatus.className = "status";
+      videoStatus.textContent = "Processing video with YOLOv8n-face + 6DRepNet360 + L2CS-Net... Please wait (approx. 2.4s per second of video on CPU).";
+
+      try {
+        const fd = new FormData();
+        fd.append("video", file);
+        const res = await fetch("/analyze_video", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          videoStatus.className = "status error";
+          videoStatus.textContent = "Error: " + (data.error || res.status);
+          uploadBtn.disabled = false;
+          return;
+        }
+        window.location.href = data.results_url;
+      } catch (err) {
+        videoStatus.className = "status error";
+        videoStatus.textContent = "Upload failed: " + err.message;
+        uploadBtn.disabled = false;
+      }
+    };
+
     const video = document.getElementById("webcam");
     const overlay = document.getElementById("overlay");
     const ctx = overlay.getContext("2d");
-    const capture = document.createElement("canvas");
-    const capCtx = capture.getContext("2d");
-    const backendEl = document.getElementById("backend");
+    const cap = document.createElement("canvas");
+    const capCtx = cap.getContext("2d");
     const startBtn = document.getElementById("startCam");
     const stopBtn = document.getElementById("stopCam");
-    const camBadge = document.getElementById("camBadge");
+    const camTag = document.getElementById("camTag");
     const camInfo = document.getElementById("camInfo");
 
-    let stream = null;
-    let timer = null;
-    let busy = false;
-
-    async function refreshMetrics() {
-      try {
-        const m = await (await fetch("/metrics")).json();
-        document.getElementById("mReq").textContent = m.requests_total;
-        document.getElementById("mFlag").textContent = (m.flag_rate * 100).toFixed(1) + "%";
-        document.getElementById("mLat").textContent = m.avg_latency_ms + " ms";
-        document.getElementById("mFps").textContent = m.avg_fps;
-        document.getElementById("mDrift").textContent = m.drift?.status || "ok";
-      } catch (_) {}
-    }
+    let stream = null, timer = null, busy = false;
 
     async function sendFrame() {
       if (busy || !video.videoWidth) return;
       busy = true;
       try {
-        capture.width = video.videoWidth;
-        capture.height = video.videoHeight;
-        overlay.width = video.videoWidth;
-        overlay.height = video.videoHeight;
+        cap.width = video.videoWidth; cap.height = video.videoHeight;
+        overlay.width = video.videoWidth; overlay.height = video.videoHeight;
         capCtx.drawImage(video, 0, 0);
-        const image = capture.toDataURL("image/jpeg", 0.75);
+        const image = cap.toDataURL("image/jpeg", 0.75);
         const res = await fetch("/analyze_frame", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image, backend: backendEl.value }),
+          body: JSON.stringify({ image }),
         });
         const data = await res.json();
         ctx.clearRect(0, 0, overlay.width, overlay.height);
-        if (!res.ok) {
-          camInfo.textContent = "Error: " + (data.error || res.status);
-          return;
-        }
-        const isFlagged = Boolean(data.flagged);
-        camBadge.textContent = data.label.toUpperCase();
-        camBadge.className = "badge " + (isFlagged ? "flagged" : "normal");
-        if (data.box) {
-          const [x1, y1, x2, y2] = data.box;
-          ctx.strokeStyle = isFlagged ? "#ef4444" : "#22c55e";
-          ctx.lineWidth = 4;
+        if (!res.ok) { camInfo.textContent = "Error: " + (data.error || res.status); return; }
+
+        const anyFlag = (data.persons || []).some(p => p.flagged);
+        camTag.textContent = anyFlag ? "FLAGGED" : "NORMAL";
+        camTag.className = "tag " + (anyFlag ? "flagged" : "normal");
+
+        for (const p of (data.persons || [])) {
+          if (!p.box) continue;
+          const [x1, y1, x2, y2] = p.box;
+          const color = p.flagged ? "#d9534f" : "#2f9e66";
+          ctx.strokeStyle = color; ctx.lineWidth = 4;
           ctx.strokeRect(x1 * overlay.width, y1 * overlay.height, (x2 - x1) * overlay.width, (y2 - y1) * overlay.height);
+          ctx.fillStyle = color;
+          ctx.font = "bold 16px Segoe UI, sans-serif";
+          ctx.fillText(`${p.person_id} | ${p.label.toUpperCase()} (${p.movement})`, x1 * overlay.width, Math.max(20, y1 * overlay.height - 8));
         }
-        camInfo.textContent = `Prob: ${data.probability} | Yaw: ${data.yaw_deg}° | Pitch: ${data.pitch_deg}° | ${data.latency_ms} ms`;
-        refreshMetrics();
+        camInfo.textContent = `Detected: ${(data.persons || []).length} person(s) | ${data.latency_ms} ms`;
       } finally {
         busy = false;
       }
@@ -157,57 +342,17 @@
     startBtn.onclick = async () => {
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       video.srcObject = stream;
-      startBtn.disabled = true;
-      stopBtn.disabled = false;
-      timer = setInterval(sendFrame, 450);
+      startBtn.disabled = true; stopBtn.disabled = false;
+      timer = setInterval(sendFrame, 1200);
     };
 
     stopBtn.onclick = () => {
       if (timer) clearInterval(timer);
       if (stream) stream.getTracks().forEach(t => t.stop());
       ctx.clearRect(0, 0, overlay.width, overlay.height);
-      startBtn.disabled = false;
-      stopBtn.disabled = true;
-      camBadge.textContent = "IDLE";
-      camBadge.className = "badge normal";
+      startBtn.disabled = false; stopBtn.disabled = true;
+      camTag.textContent = "IDLE"; camTag.className = "tag normal";
     };
-
-    document.getElementById("uploadBtn").onclick = async () => {
-      const file = document.getElementById("videoFile").files[0];
-      const status = document.getElementById("videoStatus");
-      const preview = document.getElementById("videoPreview");
-      const wrap = document.getElementById("timelineWrap");
-      if (!file) { status.textContent = "Please choose a video file first."; return; }
-      status.textContent = "Analyzing video (this may take a few seconds on CPU)...";
-      wrap.innerHTML = "";
-      preview.style.display = "none";
-
-      const fd = new FormData();
-      fd.append("video", file);
-      fd.append("backend", backendEl.value);
-      const res = await fetch("/analyze_video", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        status.textContent = "Error: " + (data.error || res.status);
-        return;
-      }
-      status.textContent = `Done (${data.duration_sec}s, ${data.sampled_frames} frames, ${data.flagged_windows}/${data.total_windows} flagged windows, ${data.total_elapsed_ms} ms)`;
-      if (data.preview_image) {
-        preview.src = data.preview_image;
-        preview.style.display = "block";
-      }
-      const rows = data.windows.map(w => `
-        <tr>
-          <td>${w.start_sec}s – ${w.end_sec}s</td>
-          <td><span class="badge ${w.flagged ? "flagged" : "normal"}">${w.label.toUpperCase()}</span></td>
-          <td>${w.probability}</td>
-          <td>${(w.face_detected_rate * 100).toFixed(0)}%</td>
-        </tr>`).join("");
-      wrap.innerHTML = `<table><thead><tr><th>Window</th><th>Result</th><th>Prob</th><th>Face Rate</th></tr></thead><tbody>${rows}</tbody></table>`;
-      refreshMetrics();
-    };
-
-    refreshMetrics();
   </script>
 </body>
 </html>

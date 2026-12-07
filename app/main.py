@@ -1,129 +1,147 @@
-"""QuietWatch Flask backend: live webcam analysis, max-20s video upload, and /metrics."""
+"""QuietWatch Flask backend: 3-model Champion pipeline, 2-page UI, annotated video, and CSV report."""
 
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file
 
-DEFAULT_TASK_MODEL = Path("models/pretrained/face_landmarker.task")
-DEFAULT_HEAD_MODEL = Path("models/head.pkl")
-DEFAULT_YOLO_ONNX = Path("models/onnx/yolov8n-face.onnx")
-DEFAULT_REPNET_ONNX = Path("models/onnx/sixdrepnet360.onnx")
-DEFAULT_L2CS_ONNX = Path("models/onnx/l2cs_gaze360.onnx")
-DEFAULT_CHAMPION_HEAD = Path("models/head_champion.pkl")
+from app.champion_pipeline import (
+    DEFAULT_CHAMPION_HEAD,
+    DEFAULT_L2CS_ONNX,
+    DEFAULT_REPNET_ONNX,
+    DEFAULT_YOLO_ONNX,
+    PersonTracker,
+    draw_annotated_frame,
+)
 
 MAX_VIDEO_SECONDS = 20.0
-DEFAULT_WINDOW_SEC = 5.0
-DEFAULT_STRIDE_SEC = 2.0
+WINDOW_SECONDS = 5
+MAX_STORED_JOBS = 5
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB upload cap
+app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024  # 60 MB upload cap
 
 _lock = threading.Lock()
-_pipelines: dict[str, Any] = {}
+_pipeline: Any = None
+_webcam_tracker = PersonTracker(window_len=WINDOW_SECONDS)
+_jobs: dict[str, dict[str, Any]] = {}
+_job_order: deque[str] = deque()
+_job_root = Path(tempfile.gettempdir()) / "quietwatch_jobs"
+_job_root.mkdir(parents=True, exist_ok=True)
+
 _metrics_state: dict[str, Any] = {
     "requests_total": 0,
     "frame_requests": 0,
     "video_requests": 0,
     "errors_total": 0,
-    "total_windows": 0,
-    "flagged_windows": 0,
+    "total_events": 0,
+    "flagged_events": 0,
     "latencies_ms": deque(maxlen=200),
     "recent_yaws": deque(maxlen=200),
     "recent_pitches": deque(maxlen=200),
-    "active_backend": "mediapipe",
 }
 
 
-def _backend_availability() -> dict[str, bool]:
-    mp_ok = DEFAULT_TASK_MODEL.exists() and DEFAULT_HEAD_MODEL.exists()
-    champ_ok = all(
+def _champion_ready() -> bool:
+    return all(
         p.exists()
         for p in (DEFAULT_YOLO_ONNX, DEFAULT_REPNET_ONNX, DEFAULT_L2CS_ONNX, DEFAULT_CHAMPION_HEAD)
     )
-    return {"mediapipe": mp_ok, "champion": champ_ok}
 
 
-def get_pipeline(backend: str = "mediapipe"):
-    """Lazily load and cache the requested inference pipeline."""
-    backend = (backend or "mediapipe").lower().strip()
-    if backend not in {"mediapipe", "champion"}:
-        raise ValueError(f"Unknown backend '{backend}'. Use 'mediapipe' or 'champion'.")
+def get_pipeline():
+    """Lazily load and cache the 3-model ONNX Champion pipeline."""
+    global _pipeline
     with _lock:
-        if backend not in _pipelines:
-            if backend == "mediapipe":
-                from app.pipeline import QuietWatchPipeline
+        if _pipeline is None:
+            from app.champion_pipeline import ChampionPipeline
 
-                _pipelines[backend] = QuietWatchPipeline(DEFAULT_TASK_MODEL, DEFAULT_HEAD_MODEL)
-            else:
-                from app.champion_pipeline import ChampionPipeline
-
-                _pipelines[backend] = ChampionPipeline(
-                    DEFAULT_YOLO_ONNX,
-                    DEFAULT_REPNET_ONNX,
-                    DEFAULT_L2CS_ONNX,
-                    DEFAULT_CHAMPION_HEAD,
-                )
-        _metrics_state["active_backend"] = backend
-        return _pipelines[backend]
+            _pipeline = ChampionPipeline(
+                DEFAULT_YOLO_ONNX,
+                DEFAULT_REPNET_ONNX,
+                DEFAULT_L2CS_ONNX,
+                DEFAULT_CHAMPION_HEAD,
+            )
+        return _pipeline
 
 
-def _draw_box_b64(bgr: np.ndarray, box: list[float] | None, label: str, prob: float) -> str:
-    """Draw a green (normal) or red (flagged) bounding box and return a base64 JPEG."""
-    vis = bgr.copy()
-    h, w = vis.shape[:2]
-    color = (0, 0, 255) if label == "flagged" else (0, 200, 0)
-    text = f"{label.upper()} ({prob:.2f})"
-    if box is not None:
-        x1, y1, x2, y2 = [int(v) for v in (box[0] * w, box[1] * h, box[2] * w, box[3] * h)]
-        cv2.rectangle(vis, (x1, y1), (x2, y2), color, 3)
-        cv2.putText(vis, text, (x1, max(24, y1 - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
-    else:
-        cv2.putText(vis, f"NO FACE | {text}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
-    ok, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
-    if not ok:
-        return ""
-    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+def _transcode_h264(raw_mp4: Path, out_mp4: Path) -> Path:
+    """Transcode OpenCV mp4v output to browser-playable H.264 MP4 when ffmpeg is available."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        shutil.move(str(raw_mp4), str(out_mp4))
+        return out_mp4
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(raw_mp4),
+        "-vcodec",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(out_mp4),
+    ]
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 0:
+        raw_mp4.unlink(missing_ok=True)
+        return out_mp4
+    shutil.move(str(raw_mp4), str(out_mp4))
+    return out_mp4
 
 
-def _decode_frame_request() -> tuple[np.ndarray | None, str]:
-    """Decode an uploaded image file or base64 JSON payload into a BGR numpy array."""
+def _store_job(job_id: str, payload: dict[str, Any]) -> None:
+    with _lock:
+        _jobs[job_id] = payload
+        _job_order.append(job_id)
+        while len(_job_order) > MAX_STORED_JOBS:
+            old_id = _job_order.popleft()
+            old = _jobs.pop(old_id, None)
+            if old and old.get("video_path"):
+                Path(old["video_path"]).unlink(missing_ok=True)
+
+
+def _decode_frame_request() -> np.ndarray | None:
     if "frame" in request.files:
         raw = request.files["frame"].read()
-        backend = request.form.get("backend", "mediapipe")
     elif request.is_json:
         payload = request.get_json(silent=True) or {}
         b64 = str(payload.get("image", ""))
         if "," in b64:
             b64 = b64.split(",", 1)[1]
         raw = base64.b64decode(b64) if b64 else b""
-        backend = str(payload.get("backend", "mediapipe"))
     else:
-        return None, "mediapipe"
-
+        return None
     if not raw:
-        return None, backend
+        return None
     arr = np.frombuffer(raw, dtype=np.uint8)
-    bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    return bgr, backend
+    return cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
 
 def _drift_summary() -> dict[str, Any]:
-    """Compare incoming yaw/pitch distribution against saved normal baseline stats."""
-    stats_path = Path("models/baseline_stats.json")
+    stats_path = Path("models/champion_baseline_stats.json")
     if not stats_path.exists() or len(_metrics_state["recent_yaws"]) < 5:
-        return {"status": "insufficient_data", "samples": len(_metrics_state["recent_yaws"])}
+        return {"status": "ok", "samples": len(_metrics_state["recent_yaws"])}
     base = json.loads(stats_path.read_text())
     yaw_ref = float(base.get("normal_means", {}).get("yaw_deg_mean", 0.0))
     yaw_std = max(float(base.get("normal_stds", {}).get("yaw_deg_mean", 10.0)), 1.0)
@@ -136,9 +154,145 @@ def _drift_summary() -> dict[str, Any]:
     }
 
 
+def _summarize_persons(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build per-person flagging counts, flagged duration, and peak head angles."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for ev in events:
+        grouped.setdefault(ev["person_id"], []).append(ev)
+
+    summary: list[dict[str, Any]] = []
+    for pid in sorted(grouped.keys(), key=lambda s: int(s.split("-")[1]) if "-" in s else 0):
+        rows = sorted(grouped[pid], key=lambda r: r["second"])
+        flagged_secs = sum(1 for r in rows if r["flagged"])
+        tracked_secs = len(rows)
+        # Count distinct red-flag episodes (transitions from normal/start into flagged).
+        episodes = 0
+        prev_flag = False
+        for r in rows:
+            if r["flagged"] and not prev_flag:
+                episodes += 1
+            prev_flag = bool(r["flagged"])
+
+        summary.append(
+            {
+                "person_id": pid,
+                "status": "Flagged for review" if flagged_secs > 0 else "Normal",
+                "flagged": flagged_secs > 0,
+                "times_flagged": episodes,
+                "flagged_duration_sec": flagged_secs,
+                "tracked_duration_sec": tracked_secs,
+                "flag_rate_pct": round(100.0 * flagged_secs / max(tracked_secs, 1), 1),
+                "max_abs_yaw": round(max(abs(float(r["yaw_deg"])) for r in rows), 1),
+                "max_abs_pitch": round(max(abs(float(r["pitch_deg"])) for r in rows), 1),
+                "avg_prob": round(float(np.mean([float(r["probability"]) for r in rows])), 3),
+            }
+        )
+    return summary
+
+
 @app.get("/")
 def index():
-    return render_template("index.html", backends=_backend_availability(), max_video_sec=int(MAX_VIDEO_SECONDS))
+    return render_template("index.html", ready=_champion_ready(), max_video_sec=int(MAX_VIDEO_SECONDS))
+
+
+@app.get("/results/<job_id>")
+def results_page(job_id: str):
+    job = _jobs.get(job_id)
+    if job is None:
+        abort(404)
+    return render_template("results.html", job=job)
+
+
+@app.get("/video/<job_id>")
+def serve_video(job_id: str):
+    job = _jobs.get(job_id)
+    if job is None or not job.get("video_path"):
+        abort(404)
+    vpath = Path(job["video_path"])
+    if not vpath.exists():
+        abort(404)
+    as_dl = request.args.get("download") == "1"
+    return send_file(
+        vpath,
+        mimetype="video/mp4",
+        as_attachment=as_dl,
+        download_name=f"quietwatch_{job_id}.mp4",
+    )
+
+
+@app.get("/report/<job_id>.csv")
+def download_csv(job_id: str):
+    job = _jobs.get(job_id)
+    if job is None:
+        abort(404)
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "section",
+            "person_id",
+            "second",
+            "status",
+            "times_flagged",
+            "flagged_duration_sec",
+            "tracked_duration_sec",
+            "flag_rate_pct",
+            "probability",
+            "yaw_deg",
+            "pitch_deg",
+            "roll_deg",
+            "gaze_yaw_deg",
+            "gaze_pitch_deg",
+            "movement",
+        ]
+    )
+    for p in job["person_summary"]:
+        writer.writerow(
+            [
+                "PERSON_SUMMARY",
+                p["person_id"],
+                "",
+                p["status"],
+                p["times_flagged"],
+                p["flagged_duration_sec"],
+                p["tracked_duration_sec"],
+                p["flag_rate_pct"],
+                p["avg_prob"],
+                p["max_abs_yaw"],
+                p["max_abs_pitch"],
+                "",
+                "",
+                "",
+                "",
+            ]
+        )
+    for ev in job["events"]:
+        writer.writerow(
+            [
+                "SECOND_EVENT",
+                ev["person_id"],
+                ev["second"],
+                ev["label"].upper(),
+                "",
+                "",
+                "",
+                "",
+                ev["probability"],
+                ev["yaw_deg"],
+                ev["pitch_deg"],
+                ev["roll_deg"],
+                ev["gaze_yaw_deg"],
+                ev["gaze_pitch_deg"],
+                ev["movement"],
+            ]
+        )
+
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=quietwatch_report_{job_id}.csv"},
+    )
 
 
 @app.get("/health")
@@ -146,9 +300,10 @@ def health():
     return jsonify(
         status="ok",
         app="QuietWatch",
-        backends=_backend_availability(),
+        pipeline="YOLOv8n-face + 6DRepNet360 + L2CS-Net (ONNX)",
+        ready=_champion_ready(),
         max_video_sec=MAX_VIDEO_SECONDS,
-        window_sec=DEFAULT_WINDOW_SEC,
+        window_sec=WINDOW_SECONDS,
     )
 
 
@@ -157,44 +312,43 @@ def metrics():
     with _lock:
         lats = list(_metrics_state["latencies_ms"])
         avg_lat = float(np.mean(lats)) if lats else 0.0
-        total_w = int(_metrics_state["total_windows"])
-        flagged_w = int(_metrics_state["flagged_windows"])
+        total_e = int(_metrics_state["total_events"])
+        flagged_e = int(_metrics_state["flagged_events"])
         return jsonify(
             requests_total=int(_metrics_state["requests_total"]),
             frame_requests=int(_metrics_state["frame_requests"]),
             video_requests=int(_metrics_state["video_requests"]),
             errors_total=int(_metrics_state["errors_total"]),
-            total_windows=total_w,
-            flagged_windows=flagged_w,
-            flag_rate=round(flagged_w / total_w, 4) if total_w else 0.0,
+            total_events=total_e,
+            flagged_events=flagged_e,
+            flag_rate=round(flagged_e / total_e, 4) if total_e else 0.0,
             avg_latency_ms=round(avg_lat, 2),
             avg_fps=round(1000.0 / avg_lat, 2) if avg_lat > 0 else 0.0,
-            active_backend=_metrics_state["active_backend"],
+            pipeline="champion_3model_onnx",
             drift=_drift_summary(),
         )
 
 
 @app.post("/analyze_frame")
 def analyze_frame():
-    bgr, backend = _decode_frame_request()
+    bgr = _decode_frame_request()
     if bgr is None:
         with _lock:
             _metrics_state["errors_total"] += 1
         return jsonify(error="Missing or unreadable frame image."), 400
 
     try:
-        pipe = get_pipeline(backend)
-        result = pipe.predict_frame(bgr)
-        result["backend"] = backend
+        pipe = get_pipeline()
+        result = pipe.predict_frame(bgr, tracker=_webcam_tracker)
         with _lock:
             _metrics_state["requests_total"] += 1
             _metrics_state["frame_requests"] += 1
-            _metrics_state["total_windows"] += 1
-            if result["flagged"]:
-                _metrics_state["flagged_windows"] += 1
+            _metrics_state["total_events"] += max(len(result["persons"]), 1)
+            _metrics_state["flagged_events"] += sum(1 for p in result["persons"] if p["flagged"])
             _metrics_state["latencies_ms"].append(float(result["latency_ms"]))
-            _metrics_state["recent_yaws"].append(float(result.get("yaw_deg", 0.0)))
-            _metrics_state["recent_pitches"].append(float(result.get("pitch_deg", 0.0)))
+            for p in result["persons"]:
+                _metrics_state["recent_yaws"].append(float(p["yaw_deg"]))
+                _metrics_state["recent_pitches"].append(float(p["pitch_deg"]))
         return jsonify(result)
     except Exception as exc:
         with _lock:
@@ -209,133 +363,136 @@ def analyze_video():
             _metrics_state["errors_total"] += 1
         return jsonify(error="No video file uploaded."), 400
 
-    backend = request.form.get("backend", "mediapipe").lower().strip()
-    window_sec = float(request.form.get("window_sec", DEFAULT_WINDOW_SEC))
-    stride_sec = float(request.form.get("stride_sec", DEFAULT_STRIDE_SEC))
-    sample_fps = 1.0 if backend == "champion" else 2.0
-
     uploaded = request.files["video"]
     suffix = Path(uploaded.filename).suffix or ".mp4"
-    tmp_path = None
+    tmp_in: Path | None = None
+    job_id = uuid.uuid4().hex[:10]
+    raw_out = _job_root / f"{job_id}_raw.mp4"
+    final_out = _job_root / f"{job_id}.mp4"
 
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             uploaded.save(tmp.name)
-            tmp_path = tmp.name
+            tmp_in = Path(tmp.name)
 
-        cap = cv2.VideoCapture(tmp_path)
+        cap = cv2.VideoCapture(str(tmp_in))
         if not cap.isOpened():
             return jsonify(error="Could not open uploaded video."), 400
 
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 640)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 480)
         frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         duration_sec = frame_count / fps if frame_count > 0 else 0.0
+
         if duration_sec > MAX_VIDEO_SECONDS + 1.0:
             cap.release()
             return jsonify(
                 error=f"Video is {duration_sec:.1f}s long. Maximum allowed duration is {int(MAX_VIDEO_SECONDS)}s."
             ), 400
 
-        step = max(1, int(round(fps / sample_fps)))
-        pipe = get_pipeline(backend)
-        sampled_feats: list[dict[str, float]] = []
-        sampled_times: list[float] = []
-        sampled_boxes: list[tuple[float, float, float, float] | None] = []
-        sampled_frames: list[np.ndarray] = []
+        pipe = get_pipeline()
+        tracker = PersonTracker(window_len=WINDOW_SECONDS)
+        writer = cv2.VideoWriter(str(raw_out), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
         t_start = time.perf_counter()
-        idx = 0
+        events: list[dict[str, Any]] = []
+        active_dets: list[dict[str, Any]] = []
+        last_sec = -1
+        frame_idx = 0
+        sampled_seconds = 0
+
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
-            if idx % step == 0:
-                t_sec = idx / fps
-                if t_sec > MAX_VIDEO_SECONDS + 0.5:
-                    break
-                feats, box = pipe.extractor.extract_bgr(frame)
-                sampled_feats.append(feats)
-                sampled_times.append(t_sec)
-                sampled_boxes.append(box)
-                if len(sampled_frames) < 40:
-                    sampled_frames.append(frame)
-            idx += 1
-        cap.release()
+            t_sec = frame_idx / fps
+            if t_sec > MAX_VIDEO_SECONDS + 0.5:
+                break
 
-        if not sampled_feats:
+            cur_sec = int(t_sec)
+            if cur_sec != last_sec:
+                last_sec = cur_sec
+                sampled_seconds += 1
+                pred = pipe.predict_frame(frame, tracker=tracker)
+                active_dets = pred["persons"]
+                for p in active_dets:
+                    events.append(
+                        {
+                            "second": cur_sec,
+                            "person_id": p["person_id"],
+                            "label": p["label"],
+                            "flagged": bool(p["flagged"]),
+                            "probability": p["probability"],
+                            "yaw_deg": p["yaw_deg"],
+                            "pitch_deg": p["pitch_deg"],
+                            "roll_deg": p["roll_deg"],
+                            "gaze_yaw_deg": p["gaze_yaw_deg"],
+                            "gaze_pitch_deg": p["gaze_pitch_deg"],
+                            "movement": p["movement"],
+                        }
+                    )
+
+            annotated = draw_annotated_frame(frame, active_dets, timestamp_sec=t_sec)
+            writer.write(annotated)
+            frame_idx += 1
+
+        cap.release()
+        writer.release()
+
+        if frame_idx == 0:
+            raw_out.unlink(missing_ok=True)
             return jsonify(error="No readable frames found in video."), 400
 
-        actual_duration = max(duration_sec, sampled_times[-1] + (1.0 / sample_fps))
-        windows: list[dict[str, Any]] = []
-        start_t = 0.0
-        while start_t < actual_duration:
-            end_t = min(actual_duration, start_t + window_sec)
-            idxs = [i for i, t in enumerate(sampled_times) if start_t <= t < end_t]
-            if not idxs:
-                idxs = [len(sampled_feats) - 1]
-            pred = pipe.predict_window([sampled_feats[i] for i in idxs])
-            windows.append(
-                {
-                    "start_sec": round(start_t, 2),
-                    "end_sec": round(end_t, 2),
-                    **pred,
-                }
-            )
-            if end_t >= actual_duration:
-                break
-            start_t += stride_sec
-
+        video_out = _transcode_h264(raw_out, final_out)
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
-        avg_frame_ms = elapsed_ms / max(len(sampled_feats), 1)
-        flagged_count = sum(1 for w in windows if w["flagged"])
+        actual_duration = round(frame_idx / fps, 2)
+        person_summary = _summarize_persons(events)
+        flagged_events = sum(1 for e in events if e["flagged"])
 
-        # Pick highest-probability window's middle frame for the annotated preview.
-        best_win = max(windows, key=lambda w: w["probability"])
-        mid_t = 0.5 * (best_win["start_sec"] + best_win["end_sec"])
-        best_i = min(range(len(sampled_times)), key=lambda i: abs(sampled_times[i] - mid_t))
-        preview_b64 = ""
-        if best_i < len(sampled_frames):
-            box = sampled_boxes[best_i]
-            preview_b64 = _draw_box_b64(
-                sampled_frames[best_i],
-                list(box) if box is not None else None,
-                best_win["label"],
-                best_win["probability"],
-            )
+        job_data = {
+            "job_id": job_id,
+            "filename": uploaded.filename,
+            "duration_sec": actual_duration,
+            "sampled_seconds": sampled_seconds,
+            "total_frames": frame_idx,
+            "fps": round(fps, 1),
+            "persons_detected": len(person_summary),
+            "persons_flagged": sum(1 for p in person_summary if p["flagged"]),
+            "total_events": len(events),
+            "flagged_events": flagged_events,
+            "elapsed_sec": round(elapsed_ms / 1000.0, 2),
+            "avg_sec_latency_ms": round(elapsed_ms / max(sampled_seconds, 1), 1),
+            "person_summary": person_summary,
+            "events": events,
+            "video_path": str(video_out),
+            "video_url": f"/video/{job_id}",
+            "csv_url": f"/report/{job_id}.csv",
+            "results_url": f"/results/{job_id}",
+        }
+        _store_job(job_id, job_data)
 
         with _lock:
             _metrics_state["requests_total"] += 1
             _metrics_state["video_requests"] += 1
-            _metrics_state["total_windows"] += len(windows)
-            _metrics_state["flagged_windows"] += flagged_count
-            _metrics_state["latencies_ms"].append(avg_frame_ms)
-            for f in sampled_feats:
-                _metrics_state["recent_yaws"].append(float(f.get("yaw_deg", 0.0)))
-                _metrics_state["recent_pitches"].append(float(f.get("pitch_deg", 0.0)))
+            _metrics_state["total_events"] += max(len(events), 1)
+            _metrics_state["flagged_events"] += flagged_events
+            _metrics_state["latencies_ms"].append(job_data["avg_sec_latency_ms"])
+            for ev in events:
+                _metrics_state["recent_yaws"].append(float(ev["yaw_deg"]))
+                _metrics_state["recent_pitches"].append(float(ev["pitch_deg"]))
 
-        return jsonify(
-            backend=backend,
-            duration_sec=round(actual_duration, 2),
-            sampled_frames=len(sampled_feats),
-            window_sec=window_sec,
-            total_windows=len(windows),
-            flagged_windows=flagged_count,
-            flag_rate=round(flagged_count / max(len(windows), 1), 4),
-            total_elapsed_ms=round(elapsed_ms, 1),
-            avg_frame_latency_ms=round(avg_frame_ms, 2),
-            windows=windows,
-            preview_image=preview_b64,
-        )
+        resp = {k: v for k, v in job_data.items() if k != "video_path"}
+        return jsonify(resp)
     except Exception as exc:
         with _lock:
             _metrics_state["errors_total"] += 1
+        raw_out.unlink(missing_ok=True)
+        final_out.unlink(missing_ok=True)
         return jsonify(error=str(exc)), 500
     finally:
-        if tmp_path and os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+        if tmp_in and tmp_in.exists():
+            tmp_in.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

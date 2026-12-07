@@ -441,8 +441,40 @@ def job_status(job_id: str):
     return jsonify(st)
 
 
-def _run_video_job(job_id: str, tmp_in: Path, filename: str) -> dict[str, Any]:
-    """Process an uploaded video, update live progress, render annotated MP4, and store results."""
+def _probe_duration_sec(video_path: Path) -> float:
+    """Fallback duration probe via ffprobe for WebM recordings without frame count headers."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return 0.0
+    res = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        return max(0.0, float(res.stdout.strip()))
+    except (ValueError, AttributeError):
+        return 0.0
+
+
+def _run_video_job(
+    job_id: str,
+    tmp_in: Path,
+    filename: str,
+    duration_hint: float = 0.0,
+    mirror: bool = False,
+) -> dict[str, Any]:
+    """Process first 20s of a video, update live progress, render annotated MP4, and store results."""
     raw_out = _job_root / f"{job_id}_raw.mp4"
     final_out = _job_root / f"{job_id}.mp4"
     try:
@@ -451,20 +483,29 @@ def _run_video_job(job_id: str, tmp_in: Path, filename: str) -> dict[str, Any]:
         if not cap.isOpened():
             raise ValueError("Could not open uploaded video.")
 
-        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        if not fps or fps <= 1.0 or fps > 120.0:
+            fps = 25.0
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 640)
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 480)
         frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         duration_sec = frame_count / fps if frame_count > 0 else 0.0
-        est_secs = max(1, int(round(min(duration_sec, MAX_VIDEO_SECONDS)))) if duration_sec > 0 else 1
+        if duration_sec <= 0.0:
+            duration_sec = duration_hint if duration_hint > 0.0 else _probe_duration_sec(tmp_in)
 
-        if duration_sec > MAX_VIDEO_SECONDS + 1.0:
-            cap.release()
-            raise ValueError(
-                f"Video is {duration_sec:.1f}s long. Maximum allowed duration is {int(MAX_VIDEO_SECONDS)}s."
-            )
+        trimmed = duration_sec > MAX_VIDEO_SECONDS + 0.25
+        effective_dur = min(duration_sec, MAX_VIDEO_SECONDS) if duration_sec > 0.0 else MAX_VIDEO_SECONDS
+        est_secs = max(1, int(round(effective_dur)))
 
-        _set_job_status(job_id, progress=10, stage="Loading 3-model ONNX pipeline...")
+        _set_job_status(
+            job_id,
+            progress=10,
+            stage=(
+                f"Loading models (clip trimmed to first {int(MAX_VIDEO_SECONDS)}s)..."
+                if trimmed
+                else "Loading 3-model ONNX pipeline..."
+            ),
+        )
         pipe = get_pipeline()
         tracker = PersonTracker(window_len=WINDOW_SECONDS)
         writer = cv2.VideoWriter(str(raw_out), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
@@ -481,18 +522,22 @@ def _run_video_job(job_id: str, tmp_in: Path, filename: str) -> dict[str, Any]:
             if not ok:
                 break
             t_sec = frame_idx / fps
-            if t_sec > MAX_VIDEO_SECONDS + 0.5:
+            if t_sec >= MAX_VIDEO_SECONDS:
+                trimmed = True
                 break
+            if mirror:
+                frame = cv2.flip(frame, 1)
 
             cur_sec = int(t_sec)
             if cur_sec != last_sec:
                 last_sec = cur_sec
                 sampled_seconds += 1
-                pct = min(85, 12 + int(73 * sampled_seconds / max(est_secs, 1)))
+                denom = max(est_secs, sampled_seconds)
+                pct = min(85, 12 + int(73 * sampled_seconds / denom))
                 _set_job_status(
                     job_id,
                     progress=pct,
-                    stage=f"Analyzing second {sampled_seconds} of {est_secs}...",
+                    stage=f"Analyzing second {sampled_seconds} of {denom}...",
                 )
                 pred = pipe.predict_frame(frame, tracker=tracker)
                 active_dets = pred["persons"]
@@ -527,7 +572,7 @@ def _run_video_job(job_id: str, tmp_in: Path, filename: str) -> dict[str, Any]:
         _set_job_status(job_id, progress=92, stage="Encoding annotated output video...")
         video_out = _transcode_h264(raw_out, final_out)
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
-        actual_duration = round(frame_idx / fps, 2)
+        actual_duration = round(min(frame_idx / fps, MAX_VIDEO_SECONDS), 2)
         events = _filter_ghost_events(events, sampled_seconds)
         person_summary = _summarize_persons(events)
         flagged_events = sum(1 for e in events if e["flagged"])
@@ -536,6 +581,7 @@ def _run_video_job(job_id: str, tmp_in: Path, filename: str) -> dict[str, Any]:
             "job_id": job_id,
             "filename": filename,
             "duration_sec": actual_duration,
+            "trimmed": bool(trimmed),
             "sampled_seconds": sampled_seconds,
             "total_frames": frame_idx,
             "fps": round(fps, 1),
@@ -605,12 +651,18 @@ def analyze_video():
         tmp_in = Path(tmp.name)
 
     run_async = request.form.get("async", "0") == "1"
+    mirror = request.form.get("mirror", "0") == "1"
+    try:
+        duration_hint = float(request.form.get("duration_sec", "0") or 0.0)
+    except ValueError:
+        duration_hint = 0.0
+
     if run_async:
         _set_job_status(job_id, status="processing", progress=2, stage="Upload received, starting analysis...")
 
         def _worker() -> None:
             try:
-                _run_video_job(job_id, tmp_in, filename)
+                _run_video_job(job_id, tmp_in, filename, duration_hint=duration_hint, mirror=mirror)
             except Exception:
                 pass
 
@@ -627,7 +679,7 @@ def analyze_video():
         )
 
     try:
-        job_data = _run_video_job(job_id, tmp_in, filename)
+        job_data = _run_video_job(job_id, tmp_in, filename, duration_hint=duration_hint, mirror=mirror)
         resp = {k: v for k, v in job_data.items() if k != "video_path"}
         return jsonify(resp)
     except ValueError as exc:

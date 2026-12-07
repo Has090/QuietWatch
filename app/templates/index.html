@@ -146,6 +146,7 @@
     justify-content: center;
   }
   .stage video, .stage canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .stage video#webcam { transform: scaleX(-1); }
   .stage canvas { position: absolute; inset: 0; pointer-events: none; }
   .stage-placeholder { color: #8BA3AA; font-size: 0.86rem; text-align: center; padding: 16px; position: absolute; }
   .cam-timer-overlay {
@@ -399,7 +400,7 @@
 
     <div class="constraint-note">
       <span>Input Limit</span>
-      <span>Max clip duration: {{ max_video_sec }} seconds</span>
+      <span>First {{ max_video_sec }}s analyzed (auto-trim)</span>
     </div>
   </aside>
 </section>
@@ -548,7 +549,7 @@
 
   const MAX_CAM_SEC = {{ max_video_sec }};
   let stream = null, frameTimer = null, clockTimer = null, busy = false;
-  let mediaRecorder = null, recordedChunks = [], camStartMs = 0;
+  let mediaRecorder = null, recordedChunks = [], camStartMs = 0, lastRecordedSec = 0;
 
   function fmtSec(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -562,18 +563,13 @@
     const txt = `${fmtSec(clamped)} / ${fmtSec(MAX_CAM_SEC)}`;
     camTimerPill.textContent = txt;
     camTimerText.textContent = txt;
-    const pct = Math.min(100, Math.round((clamped / MAX_CAM_SEC) * 100));
-    camProgressFill.classList.remove("done");
-    camProgressFill.style.width = pct + "%";
-    camProgressPct.textContent = pct + "%";
-    camProgressStage.textContent = `Capturing live webcam (${clamped}s / ${MAX_CAM_SEC}s)...`;
   }
 
-  async function analyzeRecordedBlob(blob) {
+  async function analyzeRecordedBlob(blob, recordedSec) {
     camProgressWrap.style.display = "block";
     camProgressFill.classList.remove("done");
-    camProgressFill.style.width = "5%";
-    camProgressPct.textContent = "5%";
+    camProgressFill.style.width = "4%";
+    camProgressPct.textContent = "4%";
     camProgressStage.textContent = "Uploading captured clip for full report...";
     camInfo.textContent = "";
 
@@ -581,6 +577,8 @@
       const fd = new FormData();
       fd.append("video", blob, "webcam_capture.webm");
       fd.append("async", "1");
+      fd.append("mirror", "1");
+      fd.append("duration_sec", String(Math.max(1, Math.min(MAX_CAM_SEC, Math.round(recordedSec || 1)))));
       const res = await fetch("/analyze_video", { method: "POST", body: fd });
       const startData = await res.json();
       if (!res.ok) {
@@ -637,7 +635,13 @@
     try {
       cap.width = video.videoWidth; cap.height = video.videoHeight;
       overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+      // Mirror captured frame horizontally to match mirrored live preview.
+      capCtx.save();
+      capCtx.translate(cap.width, 0);
+      capCtx.scale(-1, 1);
       capCtx.drawImage(video, 0, 0);
+      capCtx.restore();
+
       const image = cap.toDataURL("image/jpeg", 0.75);
       const res = await fetch("/analyze_frame", {
         method: "POST",
@@ -672,6 +676,7 @@
   function stopWebcam() {
     if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
     if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+    lastRecordedSec = Math.min(MAX_CAM_SEC, Math.max(1, (Date.now() - camStartMs) / 1000.0));
     stopBtn.disabled = true;
     camTimerOverlay.style.display = "none";
     camTag.textContent = "PROCESSING";
@@ -696,19 +701,19 @@
       doneBanner.style.display = "none";
       progressWrap.style.display = "none";
       camDoneBanner.style.display = "none";
+      camProgressWrap.style.display = "none";
       setNavJobLinks("/session", "/timeline");
 
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       video.srcObject = stream;
       camPlaceholder.style.display = "none";
       camTimerOverlay.style.display = "inline-flex";
-      camProgressWrap.style.display = "block";
       startBtn.disabled = true;
       stopBtn.disabled = false;
       camTag.textContent = "LIVE";
       camTag.className = "pill badge-normal";
       camInfo.className = "status-msg";
-      camInfo.textContent = "Live webcam active...";
+      camInfo.textContent = "Recording live webcam (auto-stops at " + MAX_CAM_SEC + "s)...";
 
       recordedChunks = [];
       if (typeof MediaRecorder !== "undefined") {
@@ -724,7 +729,7 @@
           camTag.className = "pill badge-normal";
           if (recordedChunks.length > 0) {
             const blob = new Blob(recordedChunks, { type: "video/webm" });
-            analyzeRecordedBlob(blob);
+            analyzeRecordedBlob(blob, lastRecordedSec);
           } else {
             startBtn.disabled = false;
           }
@@ -733,6 +738,7 @@
       }
 
       camStartMs = Date.now();
+      lastRecordedSec = 0;
       updateCamTimerUI(0);
       clockTimer = setInterval(() => {
         const elapsed = (Date.now() - camStartMs) / 1000.0;

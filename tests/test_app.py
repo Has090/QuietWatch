@@ -14,7 +14,7 @@ from app.champion_pipeline import (
     DEFAULT_YOLO_ONNX,
     PersonTracker,
 )
-from app.main import _summarize_persons, app
+from app.main import _filter_ghost_events, _summarize_persons, app
 from src.eval_videos import true_label_at
 from src.gate import evaluate_gate
 
@@ -24,7 +24,13 @@ def test_index_health_and_metrics():
     r = client.get("/")
     assert r.status_code == 200
     assert b"QuietWatch" in r.data
+    assert b"Capture &amp; Analyze" in r.data
     assert b"MediaPipe" not in r.data
+    assert b"Group 19" not in r.data
+    assert b"Usman Anwer" not in r.data
+
+    assert client.get("/session").status_code in {200, 302}
+    assert client.get("/timeline").status_code in {200, 302}
 
     h = client.get("/health")
     assert h.status_code == 200
@@ -47,9 +53,21 @@ def test_analyze_endpoints_reject_missing_input():
 def test_person_tracker_and_summary():
     tracker = PersonTracker(window_len=5)
     ids1 = tracker.assign([(0.1, 0.2, 0.3, 0.5), (0.6, 0.2, 0.8, 0.5)])
-    ids2 = tracker.assign([(0.11, 0.21, 0.31, 0.51), (0.59, 0.2, 0.79, 0.5)])
+    # Simulate 1 missed second for ID-1, then reappearance slightly shifted -> must keep ID-1.
+    ids_mid = tracker.assign([(0.61, 0.21, 0.81, 0.51)])
+    ids2 = tracker.assign([(0.13, 0.22, 0.33, 0.52), (0.59, 0.2, 0.79, 0.5)])
     assert ids1 == ["ID-1", "ID-2"]
+    assert ids_mid == ["ID-2"]
     assert ids2 == ["ID-1", "ID-2"]
+
+    raw_events = [
+        {"second": 0, "person_id": "ID-1", "flagged": False},
+        {"second": 1, "person_id": "ID-1", "flagged": True},
+        {"second": 2, "person_id": "ID-1", "flagged": True},
+        {"second": 2, "person_id": "ID-9", "flagged": False},  # 1-second ghost track
+    ]
+    cleaned = _filter_ghost_events(raw_events, sampled_seconds=5)
+    assert all(e["person_id"] == "ID-1" for e in cleaned)
 
     events = [
         {"second": 0, "person_id": "ID-1", "flagged": False, "probability": 0.2, "yaw_deg": 2.0, "pitch_deg": 1.0},
@@ -111,7 +129,13 @@ def test_analyze_frame_and_video_end_to_end():
 
         page2 = client.get(vdata["results_url"])
         assert page2.status_code == 200
-        assert b"Annotated Output Video" in page2.data
+        assert b"Session Overview" in page2.data
+        assert b"Service Requests" not in page2.data
+
+        page3 = client.get(vdata["timeline_url"])
+        assert page3.status_code == 200
+        assert b"Detailed Timeline Log" in page3.data
+        assert b"per_second_timeline_report.csv" in page3.data
 
         vid_resp = client.get(vdata["video_url"])
         assert vid_resp.status_code == 200

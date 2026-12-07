@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}QuietWatch{% endblock %}</title>
+  <style>
+    :root {
+      --bg: #F0F6F7;
+      --bg-alt: #EEF5F6;
+      --surface: #FFFFFF;
+      --border: #DCE8EA;
+      --teal: #0F6B6E;
+      --teal-hover: #117A7E;
+      --teal-soft: #E1F2F1;
+      --green-bg: #E6F6EC;
+      --green-fg: #1E7E48;
+      --red-bg: #FDECEC;
+      --red-fg: #C93B3B;
+      --text: #13262B;
+      --muted: #5A7178;
+      --shadow: 0 8px 24px rgba(19, 38, 43, 0.055);
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; font-family: "Segoe UI", Inter, system-ui, -apple-system, sans-serif; }
+    html, body { margin: 0; padding: 0; width: 100%; min-height: 100vh; }
+    body {
+      background: linear-gradient(180deg, var(--bg) 0%, var(--bg-alt) 100%);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Full-width top navigation bar */
+    .navbar {
+      width: 100%;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 36px;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      box-shadow: 0 2px 10px rgba(19, 38, 43, 0.03);
+    }
+    @media (max-width: 768px) { .navbar { padding: 0 18px; height: auto; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; gap: 10px; } }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 1.2rem;
+      letter-spacing: -0.02em;
+    }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--teal);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .nav-link {
+      text-decoration: none;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.9rem;
+      padding: 8px 15px;
+      border-radius: 10px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-link:hover { background: var(--teal-soft); color: var(--teal); }
+    .nav-link.active { background: var(--teal); color: #FFFFFF; }
+
+    /* Full-width main canvas */
+    main.page {
+      width: 100%;
+      flex: 1;
+      padding: 26px 36px 40px;
+    }
+    @media (max-width: 768px) { main.page { padding: 18px 16px 32px; } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      box-shadow: var(--shadow);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      white-space: nowrap;
+    }
+    .btn-primary { background: var(--teal); color: #FFFFFF; }
+    .btn-primary:hover { background: var(--teal-hover); }
+    .btn-soft { background: var(--teal-soft); color: var(--teal); }
+    .btn-soft:hover { background: #d2ebe9; }
+    .btn-outline { background: var(--surface); color: var(--text); border-color: var(--border); }
+    .btn-outline:hover { border-color: var(--teal); color: var(--teal); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: var(--teal-soft);
+      color: var(--teal);
+    }
+    .badge-normal { background: var(--green-bg); color: var(--green-fg); }
+    .badge-flagged { background: var(--red-bg); color: var(--red-fg); }
+
+    table.data-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    table.data-table th {
+      text-align: left;
+      padding: 11px 14px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--teal);
+      border-bottom: 1.5px solid var(--border);
+      background: #F7FBFC;
+      white-space: nowrap;
+    }
+    table.data-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid #EDF3F4;
+      color: var(--text);
+      vertical-align: middle;
+    }
+    table.data-table tbody tr:hover { background: #F9FCFC; }
+
+    .empty-state {
+      max-width: 520px;
+      margin: 64px auto;
+      text-align: center;
+      padding: 36px 28px;
+    }
+    .empty-state h2 { margin: 0 0 8px; font-size: 1.35rem; }
+    .empty-state p { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
+  </style>
+  {% block extra_css %}{% endblock %}
+</head>
+<body>
+  <header class="navbar">
+    <a href="/" class="brand">
+      <span class="brand-icon" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </span>
+      <span>QuietWatch</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="/" class="nav-link {% if active_page == 'capture' %}active{% endif %}">Capture &amp; Analyze</a>
+      <a href="{% if latest_job_id %}/results/{{ latest_job_id }}{% else %}/session{% endif %}" class="nav-link {% if active_page == 'overview' %}active{% endif %}">Session Overview</a>
+      <a href="{% if latest_job_id %}/timeline/{{ latest_job_id }}{% else %}/timeline{% endif %}" class="nav-link {% if active_page == 'timeline' %}active{% endif %}">Detailed Timeline Log</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
+
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

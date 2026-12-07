@@ -1,358 +1,464 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QuietWatch — Exam Head &amp; Gaze Review</title>
-  <style>
-    :root {
-      --bg-top: #f7fafd;
-      --bg-bot: #eaf2fa;
-      --card: #ffffff;
-      --border: #e2e8f0;
-      --navy: #132238;
-      --slate: #475569;
-      --muted: #64748b;
-      --teal: #0f766e;
-      --teal-soft: #d9f0ee;
-      --green: #2f9e66;
-      --green-soft: #dff5ea;
-      --coral: #d9534f;
-      --coral-soft: #fde2dd;
-      --shadow: 0 10px 28px rgba(19, 34, 56, 0.06);
-    }
-    * { box-sizing: border-box; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      background: linear-gradient(135deg, var(--bg-top) 0%, var(--bg-bot) 100%);
-      color: var(--navy);
-      padding: 28px 20px 44px;
-    }
-    .wrap { max-width: 1120px; margin: 0 auto; }
-    .hero {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 32px 34px;
-      box-shadow: var(--shadow);
-      display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 28px;
-      align-items: center;
-      margin-bottom: 24px;
-    }
-    @media (max-width: 820px) { .hero { grid-template-columns: 1fr; } }
-    .eyebrow {
-      color: var(--teal);
-      font-weight: 700;
-      font-size: 0.82rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      margin-bottom: 10px;
-    }
-    h1 { margin: 0 0 12px; font-size: 2.6rem; letter-spacing: -0.02em; color: var(--navy); }
-    .lead { margin: 0 0 18px; font-size: 1.05rem; line-height: 1.55; color: var(--slate); }
-    .meta-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-    .pill {
-      display: inline-block;
-      padding: 5px 12px;
-      border-radius: 999px;
-      font-size: 0.8rem;
-      font-weight: 600;
-      background: var(--teal-soft);
-      color: var(--teal);
-    }
-    .preview-card {
-      background: #f8fbff;
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
-      text-align: center;
-    }
-    .mock-boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 10px; }
-    .mock-person {
-      background: #ffffff;
-      border-radius: 12px;
-      padding: 14px 8px;
-      border: 2.5px solid var(--green);
-    }
-    .mock-person.flagged { border-color: var(--coral); }
-    .avatar {
-      width: 42px; height: 42px; border-radius: 50%;
-      background: #cbd5e1; margin: 0 auto 8px;
-    }
-    .tag {
-      display: inline-block; padding: 3px 9px; border-radius: 999px;
-      font-size: 0.72rem; font-weight: 700;
-    }
-    .tag.normal { background: var(--green-soft); color: var(--green); }
-    .tag.flagged { background: var(--coral-soft); color: var(--coral); }
-    .note { font-size: 0.8rem; color: var(--muted); margin: 6px 0 0; }
+{% extends "base.html" %}
+{% block title %}QuietWatch — Capture &amp; Analyze{% endblock %}
 
-    .models-strip {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 14px;
-      margin-bottom: 24px;
-    }
-    .model-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px 18px;
-      box-shadow: 0 4px 14px rgba(19, 34, 56, 0.04);
-    }
-    .model-card .step { color: var(--teal); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
-    .model-card h3 { margin: 4px 0 4px; font-size: 1.02rem; }
-    .model-card p { margin: 0; font-size: 0.85rem; color: var(--slate); }
+{% block extra_css %}
+<style>
+  .intro-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 28px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 22px 28px;
+    box-shadow: var(--shadow);
+    margin-bottom: 22px;
+  }
+  @media (max-width: 900px) { .intro-strip { flex-direction: column; align-items: flex-start; } }
+  .intro-copy h1 { margin: 0 0 6px; font-size: 1.85rem; letter-spacing: -0.02em; }
+  .intro-copy p { margin: 0; color: var(--muted); font-size: 0.98rem; line-height: 1.5; max-width: 680px; }
 
-    .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 20px; }
-    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 22px 24px;
-      box-shadow: var(--shadow);
-    }
-    .card h2 { margin: 0 0 8px; font-size: 1.2rem; }
-    .card .desc { margin: 0 0 16px; color: var(--slate); font-size: 0.9rem; }
-    .dropzone {
-      border: 2px dashed #cbd5e1;
-      border-radius: 12px;
-      padding: 24px;
-      text-align: center;
-      background: #f8fafc;
-      margin-bottom: 14px;
-    }
-    input[type="file"] { font-size: 0.9rem; color: var(--navy); }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      background: var(--teal); color: #ffffff;
-      border: none; border-radius: 10px;
-      padding: 11px 20px; font-size: 0.95rem; font-weight: 600;
-      cursor: pointer; transition: opacity 0.15s;
-    }
-    .btn:hover { opacity: 0.92; }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn.secondary { background: var(--teal-soft); color: var(--teal); }
-    .status { margin-top: 12px; font-size: 0.88rem; color: var(--slate); min-height: 22px; }
-    .status.error { color: var(--coral); font-weight: 600; }
+  /* Smooth CSS/SVG animated face-tracking visual */
+  .scan-visual {
+    flex-shrink: 0;
+    width: 340px;
+    background: #F6FAFA;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    position: relative;
+    overflow: hidden;
+  }
+  @media (max-width: 900px) { .scan-visual { width: 100%; } }
+  .scan-line {
+    position: absolute;
+    left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(15, 107, 110, 0.45), transparent);
+    animation: scanSweep 3.4s ease-in-out infinite;
+  }
+  @keyframes scanSweep {
+    0% { top: 8%; opacity: 0.2; }
+    50% { top: 88%; opacity: 0.85; }
+    100% { top: 8%; opacity: 0.2; }
+  }
+  .scan-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; position: relative; z-index: 1; }
+  .scan-box {
+    background: #FFFFFF;
+    border-radius: 10px;
+    padding: 10px 6px 8px;
+    text-align: center;
+    border: 2px solid var(--green-fg);
+    transition: border-color 0.4s;
+  }
+  .scan-box.pulse-flag {
+    animation: flagPulse 4.2s ease-in-out infinite;
+  }
+  @keyframes flagPulse {
+    0%, 35% { border-color: var(--green-fg); box-shadow: 0 0 0 0 rgba(30, 126, 72, 0.14); }
+    50%, 80% { border-color: var(--red-fg); box-shadow: 0 0 0 4px rgba(201, 59, 59, 0.14); }
+    100% { border-color: var(--green-fg); box-shadow: 0 0 0 0 rgba(30, 126, 72, 0.14); }
+  }
+  .scan-box .tag-flip {
+    display: inline-block; margin-top: 6px; padding: 2px 7px; border-radius: 999px;
+    font-size: 0.68rem; font-weight: 700;
+  }
+  .scan-box.pulse-flag .tag-flip {
+    animation: pillPulse 4.2s ease-in-out infinite;
+  }
+  @keyframes pillPulse {
+    0%, 35% { background: var(--green-bg); color: var(--green-fg); }
+    50%, 80% { background: var(--red-bg); color: var(--red-fg); }
+    100% { background: var(--green-bg); color: var(--green-fg); }
+  }
 
-    .stage {
-      position: relative; width: 100%; background: #0f172a;
-      border-radius: 12px; overflow: hidden; min-height: 220px; margin-top: 12px;
-    }
-    video, #overlay { width: 100%; display: block; }
-    #overlay { position: absolute; inset: 0; pointer-events: none; }
-    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  /* 70% / 30% Asymmetric Workspace */
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(280px, 3fr);
+    gap: 22px;
+    align-items: stretch;
+  }
+  @media (max-width: 1080px) { .workspace { grid-template-columns: 1fr; } }
 
-    footer {
-      margin-top: 26px;
-      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
-      font-size: 0.84rem; color: var(--muted);
-    }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <section class="hero">
+  .capture-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    height: 100%;
+  }
+  @media (max-width: 820px) { .capture-grid { grid-template-columns: 1fr; } }
+
+  .capture-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 430px;
+  }
+  .capture-card h2 { margin: 0 0 6px; font-size: 1.15rem; }
+  .capture-card .desc { margin: 0 0 16px; color: var(--muted); font-size: 0.88rem; line-height: 1.45; }
+
+  .dropzone {
+    flex: 1;
+    border: 2px dashed #C3D8DC;
+    border-radius: 12px;
+    background: #F7FBFC;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 18px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    margin-bottom: 16px;
+  }
+  .dropzone.dragover, .dropzone:hover { border-color: var(--teal); background: #EDF7F7; }
+  .dropzone svg { color: var(--teal); margin-bottom: 10px; }
+  .dropzone .dz-title { font-weight: 600; font-size: 0.95rem; margin-bottom: 4px; }
+  .dropzone .dz-sub { color: var(--muted); font-size: 0.82rem; }
+  .file-chip {
+    display: none;
+    margin-top: 12px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--teal-soft);
+    color: var(--teal);
+    font-size: 0.82rem;
+    font-weight: 600;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .stage {
+    flex: 1;
+    position: relative;
+    width: 100%;
+    min-height: 245px;
+    background: #0F1E22;
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .stage video, .stage canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .stage canvas { position: absolute; inset: 0; pointer-events: none; }
+  .stage-placeholder { color: #8BA3AA; font-size: 0.86rem; text-align: center; padding: 16px; position: absolute; }
+
+  .card-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .status-msg { margin-top: 10px; font-size: 0.84rem; color: var(--muted); min-height: 20px; }
+  .status-msg.error { color: var(--red-fg); font-weight: 600; }
+
+  /* Right Sidebar: Active AI Pipeline & Constraints */
+  .sidebar-card { display: flex; flex-direction: column; justify-content: space-between; }
+  .sidebar-card h2 { margin: 0 0 6px; font-size: 1.1rem; }
+  .sidebar-card .desc { margin: 0 0 16px; color: var(--muted); font-size: 0.86rem; }
+  .pipeline-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+  .pipe-item {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #F7FBFC;
+    border: 1px solid var(--border);
+  }
+  .pipe-num {
+    width: 26px; height: 26px; flex-shrink: 0;
+    border-radius: 8px;
+    background: var(--teal-soft);
+    color: var(--teal);
+    font-weight: 700;
+    font-size: 0.8rem;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .pipe-item h3 { margin: 0 0 2px; font-size: 0.92rem; }
+  .pipe-item p { margin: 0; font-size: 0.82rem; color: var(--muted); line-height: 1.4; }
+  .constraint-note {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--teal-soft);
+    color: var(--teal);
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="intro-strip">
+  <div class="intro-copy">
+    <h1>QuietWatch</h1>
+    <p>Automated Multi-Person Head Pose &amp; Eye Gaze Behavior Analysis for Exam Proctoring. Flags unusual movement patterns for human review without making autonomous decisions.</p>
+  </div>
+  <div class="scan-visual" aria-hidden="true">
+    <div class="scan-line"></div>
+    <div class="scan-grid">
+      <div class="scan-box">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        <div><span class="tag-flip badge-normal">Normal</span></div>
+      </div>
+      <div class="scan-box pulse-flag">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        <div><span class="tag-flip">Flagged</span></div>
+      </div>
+      <div class="scan-box">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        <div><span class="tag-flip badge-normal">Normal</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="workspace">
+  <div class="capture-grid">
+    <!-- Card 1: Upload Exam Video -->
+    <div class="card capture-card">
       <div>
-        <div class="eyebrow">MLOps Course Project &middot; Group 19</div>
-        <h1>QuietWatch</h1>
-        <p class="lead">
-          An MLOps pipeline that flags unusual head and gaze behaviour in exam videos, for human review.
-        </p>
-        <div class="meta-pills">
-          <span class="pill">3-Model ONNX Stack</span>
-          <span class="pill">Multi-Person ID Tracking</span>
-          <span class="pill">5s Sliding Windows</span>
-          <span class="pill">Max {{ max_video_sec }}s Video Input</span>
-        </div>
-      </div>
-      <div class="preview-card">
-        <div class="mock-boxes">
-          <div class="mock-person">
-            <div class="avatar"></div>
-            <span class="tag normal">ID-1 &middot; Normal</span>
-          </div>
-          <div class="mock-person flagged">
-            <div class="avatar"></div>
-            <span class="tag flagged">ID-2 &middot; Flagged</span>
-          </div>
-          <div class="mock-person">
-            <div class="avatar"></div>
-            <span class="tag normal">ID-3 &middot; Normal</span>
-          </div>
-        </div>
-        <p class="note">Boxes only flag behaviour for a human to review. They never decide on their own.</p>
-      </div>
-    </section>
-
-    <section class="models-strip">
-      <div class="model-card">
-        <div class="step">Stage 1 &middot; Detection</div>
-        <h3>YOLOv8n-face (ONNX)</h3>
-        <p>Detects every student face and tracks persistent IDs (<code>ID-1</code>, <code>ID-2</code>, ...).</p>
-      </div>
-      <div class="model-card">
-        <div class="step">Stage 2 &middot; Head Pose</div>
-        <h3>6DRepNet360 (ONNX)</h3>
-        <p>Estimates 360&deg; head rotation (yaw, pitch, roll) for each tracked student.</p>
-      </div>
-      <div class="model-card">
-        <div class="step">Stage 3 &middot; Eye Gaze</div>
-        <h3>L2CS-Net Gaze360 (ONNX)</h3>
-        <p>Predicts eye gaze direction (yaw &amp; pitch) from each detected face crop.</p>
-      </div>
-      <div class="model-card">
-        <div class="step">Stage 4 &middot; Decision Head</div>
-        <h3>Random Forest (MLflow v2)</h3>
-        <p>Classifies 5-second behaviour windows into green (Normal) or red (Flagged).</p>
-      </div>
-    </section>
-
-    <section class="grid">
-      <div class="card">
         <h2>Upload Exam Video</h2>
-        <p class="desc">
-          Upload a clip up to <strong>{{ max_video_sec }} seconds</strong>. QuietWatch tracks every person per second,
-          renders an annotated video with green/red boxes and head-movement arrows, and opens the full report page.
-        </p>
-        <div class="dropzone">
-          <input id="videoFile" type="file" accept="video/*">
-        </div>
-        <div class="row">
-          <button id="uploadBtn" class="btn" {% if not ready %}disabled{% endif %}>Analyze Video &amp; Open Report &rarr;</button>
-        </div>
-        <div id="videoStatus" class="status">
-          {% if not ready %}Champion ONNX models not found. Run <code>python -m src.export_onnx</code> first.{% else %}Ready for video upload (MP4 / WebM / MOV, max {{ max_video_sec }}s).{% endif %}
-        </div>
+        <p class="desc">Upload a recorded exam clip to track every student, render an annotated playback video, and generate per-person &amp; per-second audit reports.</p>
       </div>
 
-      <div class="card">
-        <h2>Live Webcam Preview</h2>
-        <p class="desc">
-          Stream frames directly to the 3-model ONNX pipeline in memory (no frames saved) with live Person IDs and green/red boxes.
-        </p>
-        <div class="row">
-          <button id="startCam" class="btn secondary" {% if not ready %}disabled{% endif %}>Start Webcam</button>
-          <button id="stopCam" class="btn secondary" disabled>Stop</button>
-          <span id="camTag" class="tag normal">IDLE</span>
-        </div>
-        <div class="stage">
-          <video id="webcam" autoplay playsinline muted></video>
-          <canvas id="overlay"></canvas>
-        </div>
-        <div id="camInfo" class="status">Click Start Webcam to test live multi-person detection.</div>
-      </div>
-    </section>
+      <label class="dropzone" id="dropzone" for="videoFile">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <div class="dz-title">Drag &amp; drop a video or click to browse</div>
+        <div class="dz-sub">Supports MP4, WebM, and MOV</div>
+        <div class="file-chip" id="fileChip"></div>
+        <input id="videoFile" type="file" accept="video/*" hidden>
+      </label>
 
-    <footer>
-      <div><strong>QuietWatch</strong> &middot; Ahram Mozzam (23L-0938) &middot; Hassan Raza (23L-3049) &middot; Shahzeb Ghugh (23L-3089)</div>
-      <div>Instructor: Usman Anwer &middot; Course: MLOps &middot; Section: BCS-7B</div>
-    </footer>
+      <div>
+        <div class="card-actions">
+          <button id="uploadBtn" class="btn btn-primary" style="width: 100%;" {% if not ready %}disabled{% endif %}>Analyze Video</button>
+        </div>
+        <div id="videoStatus" class="status-msg">
+          {% if not ready %}Model files are missing on the server.{% else %}Ready for video analysis.{% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 2: Live Webcam Capture -->
+    <div class="card capture-card">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+        <div>
+          <h2>Live Webcam Capture</h2>
+          <p class="desc">Run real-time multi-person head pose and gaze monitoring directly in memory.</p>
+        </div>
+        <span id="camTag" class="pill badge-normal">IDLE</span>
+      </div>
+
+      <div class="stage">
+        <span id="camPlaceholder" class="stage-placeholder">Webcam preview inactive</span>
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+      </div>
+
+      <div>
+        <div class="card-actions">
+          <button id="startCam" class="btn btn-primary" {% if not ready %}disabled{% endif %}>Start Webcam</button>
+          <button id="stopCam" class="btn btn-outline" disabled>Stop</button>
+        </div>
+        <div id="camInfo" class="status-msg">Click Start Webcam to begin live detection.</div>
+      </div>
+    </div>
   </div>
 
-  <script>
-    const uploadBtn = document.getElementById("uploadBtn");
-    const videoFile = document.getElementById("videoFile");
-    const videoStatus = document.getElementById("videoStatus");
+  <!-- Right Sidebar: Active AI Pipeline & Constraints -->
+  <aside class="card sidebar-card">
+    <div>
+      <h2>Active AI Pipeline &amp; Constraints</h2>
+      <p class="desc">Four-stage multi-person behavior inference stack running locally in memory.</p>
+      <div class="pipeline-list">
+        <div class="pipe-item">
+          <span class="pipe-num">1</span>
+          <div>
+            <h3>YOLOv8n-face</h3>
+            <p>Face Detection &amp; Multi-Person ID Tracking</p>
+          </div>
+        </div>
+        <div class="pipe-item">
+          <span class="pipe-num">2</span>
+          <div>
+            <h3>6DRepNet360</h3>
+            <p>3D Head Rotation (Yaw, Pitch, Roll)</p>
+          </div>
+        </div>
+        <div class="pipe-item">
+          <span class="pipe-num">3</span>
+          <div>
+            <h3>L2CS-Net Gaze360</h3>
+            <p>Eye Gaze Direction Estimation</p>
+          </div>
+        </div>
+        <div class="pipe-item">
+          <span class="pipe-num">4</span>
+          <div>
+            <h3>Random Forest Classifier</h3>
+            <p>Sliding-Window Behavior Classification</p>
+          </div>
+        </div>
+      </div>
+    </div>
 
-    uploadBtn.onclick = async () => {
-      const file = videoFile.files[0];
-      if (!file) {
-        videoStatus.className = "status error";
-        videoStatus.textContent = "Please choose a video file first.";
+    <div class="constraint-note">
+      <span>Input Limit</span>
+      <span>Max clip duration: {{ max_video_sec }} seconds</span>
+    </div>
+  </aside>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const dropzone = document.getElementById("dropzone");
+  const videoFile = document.getElementById("videoFile");
+  const fileChip = document.getElementById("fileChip");
+  const uploadBtn = document.getElementById("uploadBtn");
+  const videoStatus = document.getElementById("videoStatus");
+
+  function setSelectedFile(file) {
+    if (!file) return;
+    fileChip.textContent = `${file.name} (${(file.size / 1e6).toFixed(1)} MB)`;
+    fileChip.style.display = "inline-block";
+    videoStatus.className = "status-msg";
+    videoStatus.textContent = "Clip selected. Click Analyze Video to start.";
+  }
+
+  videoFile.addEventListener("change", () => setSelectedFile(videoFile.files[0]));
+  dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", e => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      videoFile.files = e.dataTransfer.files;
+      setSelectedFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  uploadBtn.onclick = async () => {
+    const file = videoFile.files[0];
+    if (!file) {
+      videoStatus.className = "status-msg error";
+      videoStatus.textContent = "Please choose a video file first.";
+      return;
+    }
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = "Analyzing Video...";
+    videoStatus.className = "status-msg";
+    videoStatus.textContent = "Tracking students, estimating head pose & gaze, and rendering annotated video...";
+
+    try {
+      const fd = new FormData();
+      fd.append("video", file);
+      const res = await fetch("/analyze_video", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        videoStatus.className = "status-msg error";
+        videoStatus.textContent = data.error || "Video analysis failed.";
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "Analyze Video";
         return;
       }
-      uploadBtn.disabled = true;
-      videoStatus.className = "status";
-      videoStatus.textContent = "Processing video with YOLOv8n-face + 6DRepNet360 + L2CS-Net... Please wait (approx. 2.4s per second of video on CPU).";
-
-      try {
-        const fd = new FormData();
-        fd.append("video", file);
-        const res = await fetch("/analyze_video", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) {
-          videoStatus.className = "status error";
-          videoStatus.textContent = "Error: " + (data.error || res.status);
-          uploadBtn.disabled = false;
-          return;
-        }
-        window.location.href = data.results_url;
-      } catch (err) {
-        videoStatus.className = "status error";
-        videoStatus.textContent = "Upload failed: " + err.message;
-        uploadBtn.disabled = false;
-      }
-    };
-
-    const video = document.getElementById("webcam");
-    const overlay = document.getElementById("overlay");
-    const ctx = overlay.getContext("2d");
-    const cap = document.createElement("canvas");
-    const capCtx = cap.getContext("2d");
-    const startBtn = document.getElementById("startCam");
-    const stopBtn = document.getElementById("stopCam");
-    const camTag = document.getElementById("camTag");
-    const camInfo = document.getElementById("camInfo");
-
-    let stream = null, timer = null, busy = false;
-
-    async function sendFrame() {
-      if (busy || !video.videoWidth) return;
-      busy = true;
-      try {
-        cap.width = video.videoWidth; cap.height = video.videoHeight;
-        overlay.width = video.videoWidth; overlay.height = video.videoHeight;
-        capCtx.drawImage(video, 0, 0);
-        const image = cap.toDataURL("image/jpeg", 0.75);
-        const res = await fetch("/analyze_frame", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image }),
-        });
-        const data = await res.json();
-        ctx.clearRect(0, 0, overlay.width, overlay.height);
-        if (!res.ok) { camInfo.textContent = "Error: " + (data.error || res.status); return; }
-
-        const anyFlag = (data.persons || []).some(p => p.flagged);
-        camTag.textContent = anyFlag ? "FLAGGED" : "NORMAL";
-        camTag.className = "tag " + (anyFlag ? "flagged" : "normal");
-
-        for (const p of (data.persons || [])) {
-          if (!p.box) continue;
-          const [x1, y1, x2, y2] = p.box;
-          const color = p.flagged ? "#d9534f" : "#2f9e66";
-          ctx.strokeStyle = color; ctx.lineWidth = 4;
-          ctx.strokeRect(x1 * overlay.width, y1 * overlay.height, (x2 - x1) * overlay.width, (y2 - y1) * overlay.height);
-          ctx.fillStyle = color;
-          ctx.font = "bold 16px Segoe UI, sans-serif";
-          ctx.fillText(`${p.person_id} | ${p.label.toUpperCase()} (${p.movement})`, x1 * overlay.width, Math.max(20, y1 * overlay.height - 8));
-        }
-        camInfo.textContent = `Detected: ${(data.persons || []).length} person(s) | ${data.latency_ms} ms`;
-      } finally {
-        busy = false;
-      }
+      window.location.href = data.results_url;
+    } catch (err) {
+      videoStatus.className = "status-msg error";
+      videoStatus.textContent = "Upload error: " + err.message;
+      uploadBtn.disabled = false;
+      uploadBtn.textContent = "Analyze Video";
     }
+  };
 
-    startBtn.onclick = async () => {
+  // Live Webcam Capture
+  const video = document.getElementById("webcam");
+  const overlay = document.getElementById("overlay");
+  const ctx = overlay.getContext("2d");
+  const cap = document.createElement("canvas");
+  const capCtx = cap.getContext("2d");
+  const startBtn = document.getElementById("startCam");
+  const stopBtn = document.getElementById("stopCam");
+  const camTag = document.getElementById("camTag");
+  const camInfo = document.getElementById("camInfo");
+  const camPlaceholder = document.getElementById("camPlaceholder");
+
+  let stream = null, timer = null, busy = false;
+
+  async function sendFrame() {
+    if (busy || !video.videoWidth) return;
+    busy = true;
+    try {
+      cap.width = video.videoWidth; cap.height = video.videoHeight;
+      overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+      capCtx.drawImage(video, 0, 0);
+      const image = cap.toDataURL("image/jpeg", 0.75);
+      const res = await fetch("/analyze_frame", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image }),
+      });
+      const data = await res.json();
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      if (!res.ok) { camInfo.textContent = data.error || "Inference error"; return; }
+
+      const persons = data.persons || [];
+      const anyFlag = persons.some(p => p.flagged);
+      camTag.textContent = anyFlag ? "LIVE · FLAGGED" : "LIVE";
+      camTag.className = "pill " + (anyFlag ? "badge-flagged" : "badge-normal");
+
+      for (const p of persons) {
+        if (!p.box) continue;
+        const [x1, y1, x2, y2] = p.box;
+        const color = p.flagged ? "#C93B3B" : "#1E7E48";
+        ctx.strokeStyle = color; ctx.lineWidth = 4;
+        ctx.strokeRect(x1 * overlay.width, y1 * overlay.height, (x2 - x1) * overlay.width, (y2 - y1) * overlay.height);
+        ctx.fillStyle = color;
+        ctx.font = "bold 15px Segoe UI, sans-serif";
+        ctx.fillText(`${p.person_id} · ${p.label.toUpperCase()} (${p.movement})`, x1 * overlay.width, Math.max(20, y1 * overlay.height - 8));
+      }
+      camInfo.textContent = `Tracking ${persons.length} person(s) in frame.`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  startBtn.onclick = async () => {
+    try {
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       video.srcObject = stream;
-      startBtn.disabled = true; stopBtn.disabled = false;
+      camPlaceholder.style.display = "none";
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      camTag.textContent = "LIVE";
+      camTag.className = "pill badge-normal";
       timer = setInterval(sendFrame, 1200);
-    };
+    } catch (err) {
+      camInfo.className = "status-msg error";
+      camInfo.textContent = "Webcam permission denied or unavailable.";
+    }
+  };
 
-    stopBtn.onclick = () => {
-      if (timer) clearInterval(timer);
-      if (stream) stream.getTracks().forEach(t => t.stop());
-      ctx.clearRect(0, 0, overlay.width, overlay.height);
-      startBtn.disabled = false; stopBtn.disabled = true;
-      camTag.textContent = "IDLE"; camTag.className = "tag normal";
-    };
-  </script>
-</body>
-</html>
+  stopBtn.onclick = () => {
+    if (timer) clearInterval(timer);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    video.srcObject = null;
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    camPlaceholder.style.display = "block";
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    camTag.textContent = "IDLE";
+    camTag.className = "pill badge-normal";
+    camInfo.textContent = "Webcam stopped.";
+  };
+</script>
+{% endblock %}

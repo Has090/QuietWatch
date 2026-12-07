@@ -19,7 +19,7 @@ from typing import Any
 
 import cv2
 import numpy as np
-from flask import Flask, Response, abort, jsonify, render_template, request, send_file
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file, url_for
 
 from app.champion_pipeline import (
     DEFAULT_CHAMPION_HEAD,
@@ -190,9 +190,41 @@ def _summarize_persons(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return summary
 
 
+def _latest_job_id() -> str | None:
+    with _lock:
+        return _job_order[-1] if _job_order else None
+
+
+def _filter_ghost_events(events: list[dict[str, Any]], sampled_seconds: int) -> list[dict[str, Any]]:
+    """Drop 1-second stray ghost tracks on clips >= 4s when persistent tracks exist."""
+    if sampled_seconds < 4 or not events:
+        return events
+    counts: dict[str, int] = {}
+    for ev in events:
+        counts[ev["person_id"]] = counts.get(ev["person_id"], 0) + 1
+    persistent = {pid for pid, c in counts.items() if c >= 2}
+    if not persistent:
+        return events
+    return [ev for ev in events if ev["person_id"] in persistent]
+
+
 @app.get("/")
 def index():
-    return render_template("index.html", ready=_champion_ready(), max_video_sec=int(MAX_VIDEO_SECONDS))
+    return render_template(
+        "index.html",
+        ready=_champion_ready(),
+        max_video_sec=int(MAX_VIDEO_SECONDS),
+        latest_job_id=_latest_job_id(),
+        active_page="capture",
+    )
+
+
+@app.get("/session")
+def latest_session():
+    jid = _latest_job_id()
+    if jid:
+        return redirect(url_for("results_page", job_id=jid))
+    return render_template("results.html", job=None, latest_job_id=None, active_page="overview")
 
 
 @app.get("/results/<job_id>")
@@ -200,7 +232,23 @@ def results_page(job_id: str):
     job = _jobs.get(job_id)
     if job is None:
         abort(404)
-    return render_template("results.html", job=job)
+    return render_template("results.html", job=job, latest_job_id=job_id, active_page="overview")
+
+
+@app.get("/timeline")
+def latest_timeline():
+    jid = _latest_job_id()
+    if jid:
+        return redirect(url_for("timeline_page", job_id=jid))
+    return render_template("timeline.html", job=None, latest_job_id=None, active_page="timeline")
+
+
+@app.get("/timeline/<job_id>")
+def timeline_page(job_id: str):
+    job = _jobs.get(job_id)
+    if job is None:
+        abort(404)
+    return render_template("timeline.html", job=job, latest_job_id=job_id, active_page="timeline")
 
 
 @app.get("/video/<job_id>")
@@ -447,6 +495,7 @@ def analyze_video():
         video_out = _transcode_h264(raw_out, final_out)
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
         actual_duration = round(frame_idx / fps, 2)
+        events = _filter_ghost_events(events, sampled_seconds)
         person_summary = _summarize_persons(events)
         flagged_events = sum(1 for e in events if e["flagged"])
 
@@ -469,6 +518,7 @@ def analyze_video():
             "video_url": f"/video/{job_id}",
             "csv_url": f"/report/{job_id}.csv",
             "results_url": f"/results/{job_id}",
+            "timeline_url": f"/timeline/{job_id}",
         }
         _store_job(job_id, job_data)
 

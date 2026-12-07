@@ -137,41 +137,60 @@ def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float,
 
 
 class PersonTracker:
-    """Assigns persistent IDs (ID-1, ID-2, ...) and 5-second rolling histories to detected faces."""
+    """Assigns persistent IDs (ID-1, ID-2, ...) via global best-pair matching and 5s rolling histories."""
 
-    def __init__(self, window_len: int = 5) -> None:
+    def __init__(self, window_len: int = 5, max_missed: int = 8) -> None:
         self.window_len = max(1, int(window_len))
+        self.max_missed = max(1, int(max_missed))
         self._next_id = 1
+        self._step = 0
         self._last_boxes: dict[str, tuple[float, float, float, float]] = {}
+        self._last_seen: dict[str, int] = {}
         self.histories: dict[str, deque[dict[str, float]]] = {}
 
     def assign(self, boxes: list[tuple[float, float, float, float]]) -> list[str]:
-        """Match current-frame normalized boxes to existing person IDs."""
-        assigned: list[str] = []
-        used: set[str] = set()
-        for box in boxes:
+        """Globally match current-frame boxes to active tracks without ID stealing or drift."""
+        self._step += 1
+        active_pids = [
+            pid for pid, seen in self._last_seen.items() if (self._step - seen) <= self.max_missed
+        ]
+
+        candidates: list[tuple[float, int, str]] = []
+        for det_i, box in enumerate(boxes):
             cx, cy = 0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])
-            best_pid: str | None = None
-            best_score = -1.0
-            for pid, prev in self._last_boxes.items():
-                if pid in used:
-                    continue
+            bw = max(box[2] - box[0], 0.05)
+            for pid in active_pids:
+                prev = self._last_boxes[pid]
                 iou = _box_iou(box, prev)
                 pcx, pcy = 0.5 * (prev[0] + prev[2]), 0.5 * (prev[1] + prev[3])
                 dist = math.hypot(cx - pcx, cy - pcy)
-                if iou >= 0.15 or dist <= 0.22:
-                    score = iou + max(0.0, 0.25 - dist)
-                    if score > best_score:
-                        best_score = score
-                        best_pid = pid
-            if best_pid is None:
-                best_pid = f"ID-{self._next_id}"
+                max_dist = max(0.28, bw * 1.8)
+                if iou >= 0.10 or dist <= max_dist:
+                    score = iou * 2.0 + max(0.0, 1.0 - dist / max_dist)
+                    candidates.append((score, det_i, pid))
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        assigned: list[str | None] = [None] * len(boxes)
+        used_pids: set[str] = set()
+
+        for _, det_i, pid in candidates:
+            if assigned[det_i] is not None or pid in used_pids:
+                continue
+            assigned[det_i] = pid
+            used_pids.add(pid)
+            self._last_boxes[pid] = boxes[det_i]
+            self._last_seen[pid] = self._step
+
+        for det_i, pid in enumerate(assigned):
+            if pid is None:
+                new_pid = f"ID-{self._next_id}"
                 self._next_id += 1
-                self.histories[best_pid] = deque(maxlen=self.window_len)
-            used.add(best_pid)
-            self._last_boxes[best_pid] = box
-            assigned.append(best_pid)
-        return assigned
+                self.histories[new_pid] = deque(maxlen=self.window_len)
+                self._last_boxes[new_pid] = boxes[det_i]
+                self._last_seen[new_pid] = self._step
+                assigned[det_i] = new_pid
+
+        return [pid for pid in assigned if pid is not None]
 
 
 def draw_annotated_frame(bgr: np.ndarray, detections: list[dict[str, Any]], timestamp_sec: float | None = None) -> np.ndarray:
@@ -257,22 +276,31 @@ class ChampionONNXExtractor:
         self._bins = np.arange(90, dtype=np.float32)
 
     def extract_all_faces_bgr(
-        self, bgr: np.ndarray, conf_thresh: float = 0.35
+        self, bgr: np.ndarray, conf_thresh: float = 0.45
     ) -> list[tuple[dict[str, float], tuple[float, float, float, float]]]:
-        """Detect all faces in a BGR frame and return (features, box_norm) sorted left-to-right."""
+        """Detect all faces in a BGR frame, deduplicate overlaps, and return sorted left-to-right."""
         h, w = bgr.shape[:2]
-        res = self.yolo.predict(bgr, conf=conf_thresh, verbose=False)[0]
+        res = self.yolo.predict(bgr, conf=conf_thresh, iou=0.45, verbose=False)[0]
         if res.boxes is None or len(res.boxes) == 0:
             return []
 
-        raw_dets: list[tuple[float, float, float, float, float]] = []
+        candidates: list[tuple[int, int, int, int, float]] = []
         boxes_xyxy = res.boxes.xyxy.cpu().numpy()
         confs = res.boxes.conf.cpu().numpy()
+        min_side = max(20, int(min(h, w) * 0.03))
         for box, conf in zip(boxes_xyxy, confs):
             ix1, iy1 = max(0, int(box[0])), max(0, int(box[1]))
             ix2, iy2 = min(w, int(box[2])), min(h, int(box[3]))
-            if ix2 - ix1 >= 12 and iy2 - iy1 >= 12:
-                raw_dets.append((ix1, iy1, ix2, iy2, float(conf)))
+            if ix2 - ix1 >= min_side and iy2 - iy1 >= min_side:
+                candidates.append((ix1, iy1, ix2, iy2, float(conf)))
+
+        # Deduplicate any overlapping detections by keeping higher-confidence face box.
+        candidates.sort(key=lambda d: d[4], reverse=True)
+        raw_dets: list[tuple[int, int, int, int, float]] = []
+        for det in candidates:
+            b_norm = (det[0] / w, det[1] / h, det[2] / w, det[3] / h)
+            if all(_box_iou(b_norm, (k[0] / w, k[1] / h, k[2] / w, k[3] / h)) < 0.40 for k in raw_dets):
+                raw_dets.append(det)
 
         raw_dets.sort(key=lambda d: d[0])
         if not raw_dets:

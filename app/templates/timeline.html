@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% block title %}QuietWatch — Detailed Timeline Log{% endblock %}
+
+{% block extra_css %}
+<style>
+  .header-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .header-left h1 { margin: 0 0 4px; font-size: 1.55rem; letter-spacing: -0.02em; }
+  .header-left p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .select-ctrl {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 13px;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .seg-group {
+    display: inline-flex;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .seg-btn.active { background: var(--teal-soft); color: var(--teal); }
+
+  .timeline-card { padding: 0; overflow: hidden; }
+  .timeline-scroll {
+    width: 100%;
+    max-height: calc(100vh - 220px);
+    overflow: auto;
+  }
+  .timeline-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .row-count {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    background: #F7FBFC;
+    font-size: 0.84rem;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% if not job %}
+  <div class="card empty-state">
+    <h2>No Timeline Data Available</h2>
+    <p>Analyze a video on the Capture &amp; Analyze page first to inspect the second-by-second movement and behavior log.</p>
+    <a href="/" class="btn btn-primary">Go to Capture &amp; Analyze</a>
+  </div>
+{% else %}
+  <div class="header-bar">
+    <div class="header-left">
+      <h1>Detailed Timeline Log</h1>
+      <p>Second-by-second head pose, eye gaze, and behavior classification audit for each tracked person.</p>
+    </div>
+    <div class="controls">
+      <select id="personFilter" class="select-ctrl" aria-label="Filter by Person ID">
+        <option value="ALL">All Persons</option>
+        {% for p in job.person_summary %}
+        <option value="{{ p.person_id }}">{{ p.person_id }}</option>
+        {% endfor %}
+      </select>
+
+      <div class="seg-group" role="group" aria-label="Filter by Status">
+        <button type="button" class="seg-btn active" data-status="ALL">All</button>
+        <button type="button" class="seg-btn" data-status="FLAGGED">Flagged Only</button>
+        <button type="button" class="seg-btn" data-status="NORMAL">Normal Only</button>
+      </div>
+
+      <a href="/results/{{ job.job_id }}" class="btn btn-outline">&larr; Back to Session Overview</a>
+      <button type="button" id="downloadTimelineCsv" class="btn btn-primary">Download Per-Second CSV</button>
+    </div>
+  </div>
+
+  <section class="card timeline-card">
+    <div class="timeline-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Second</th>
+            <th>Person ID</th>
+            <th>Status</th>
+            <th>Confidence / Prob</th>
+            <th>Head Yaw / Pitch / Roll</th>
+            <th>Gaze Yaw / Pitch</th>
+            <th>Movement Cue</th>
+          </tr>
+        </thead>
+        <tbody id="timelineBody"></tbody>
+      </table>
+    </div>
+    <div class="row-count">
+      <span id="visibleCount">Showing 0 entries</span>
+      <span>Session: <strong>{{ job.filename }}</strong></span>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if job %}
+<script>
+  const EVENTS = {{ job.events | tojson }};
+  const personFilter = document.getElementById("personFilter");
+  const segBtns = document.querySelectorAll(".seg-btn");
+  const tbody = document.getElementById("timelineBody");
+  const visibleCount = document.getElementById("visibleCount");
+
+  let statusMode = "ALL";
+
+  function renderTable() {
+    const pid = personFilter.value;
+    const filtered = EVENTS.filter(ev => {
+      if (pid !== "ALL" && ev.person_id !== pid) return false;
+      if (statusMode === "FLAGGED" && !ev.flagged) return false;
+      if (statusMode === "NORMAL" && ev.flagged) return false;
+      return true;
+    });
+
+    tbody.innerHTML = filtered.map(ev => `
+      <tr>
+        <td><strong>${ev.second}s</strong></td>
+        <td><span class="pill">${ev.person_id}</span></td>
+        <td><span class="pill ${ev.flagged ? "badge-flagged" : "badge-normal"}">${ev.flagged ? "FLAGGED" : "NORMAL"}</span></td>
+        <td>${Number(ev.probability).toFixed(4)}</td>
+        <td>${ev.yaw_deg}&deg; / ${ev.pitch_deg}&deg; / ${ev.roll_deg}&deg;</td>
+        <td>${ev.gaze_yaw_deg}&deg; / ${ev.gaze_pitch_deg}&deg;</td>
+        <td>${ev.movement}</td>
+      </tr>
+    `).join("");
+
+    visibleCount.textContent = `Showing ${filtered.length} of ${EVENTS.length} second-level entries`;
+  }
+
+  personFilter.addEventListener("change", renderTable);
+  segBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      segBtns.forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      statusMode = btn.dataset.status;
+      renderTable();
+    });
+  });
+
+  document.getElementById("downloadTimelineCsv").addEventListener("click", () => {
+    const headers = [
+      "second",
+      "person_id",
+      "status",
+      "probability",
+      "head_yaw_deg",
+      "head_pitch_deg",
+      "head_roll_deg",
+      "gaze_yaw_deg",
+      "gaze_pitch_deg",
+      "movement_cue",
+    ];
+    const rows = EVENTS.map(ev => [
+      ev.second,
+      ev.person_id,
+      ev.flagged ? "FLAGGED" : "NORMAL",
+      Number(ev.probability).toFixed(4),
+      ev.yaw_deg,
+      ev.pitch_deg,
+      ev.roll_deg,
+      ev.gaze_yaw_deg,
+      ev.gaze_pitch_deg,
+      ev.movement,
+    ]);
+    const csv = [headers, ...rows]
+      .map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "per_second_timeline_report.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  renderTable();
+</script>
+{% endif %}
+{% endblock %}

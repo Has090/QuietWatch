@@ -60,6 +60,15 @@ def test_person_tracker_and_summary():
     assert ids_mid == ["ID-2"]
     assert ids2 == ["ID-1", "ID-2"]
 
+    # Foreground person (large box, ID-2) leans left over occluded background person (small box, ID-1):
+    # scale guard must prevent ID-2 from stealing ID-1.
+    t_occ = PersonTracker(window_len=5)
+    bg_small = (0.48, 0.45, 0.56, 0.60)  # small face in back row (w=0.08, h=0.15)
+    fg_large = (0.68, 0.50, 0.86, 0.80)  # large face in front row (w=0.18, h=0.30)
+    assert t_occ.assign([bg_small, fg_large]) == ["ID-1", "ID-2"]
+    fg_leaned_over_bg = (0.45, 0.48, 0.63, 0.78)  # front person leans right over back person's spot
+    assert t_occ.assign([fg_leaned_over_bg]) == ["ID-2"]
+
     raw_events = [
         {"second": 0, "person_id": "ID-1", "flagged": False},
         {"second": 1, "person_id": "ID-1", "flagged": True},

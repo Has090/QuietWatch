@@ -136,8 +136,23 @@ def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float,
     return inter / denom if denom > 1e-6 else 0.0
 
 
+def _crop_hist(bgr: np.ndarray | None, box: tuple[float, float, float, float]) -> np.ndarray | None:
+    """Compute a normalized HSV appearance histogram for a normalized face box."""
+    if bgr is None or bgr.size == 0:
+        return None
+    h, w = bgr.shape[:2]
+    x1, y1 = max(0, int(box[0] * w)), max(0, int(box[1] * h))
+    x2, y2 = min(w, int(box[2] * w)), min(h, int(box[3] * h))
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        return None
+    hsv = cv2.cvtColor(bgr[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+    hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
+    cv2.normalize(hist, hist, alpha=0.0, beta=1.0, norm_type=cv2.NORM_MINMAX)
+    return hist
+
+
 class PersonTracker:
-    """Assigns persistent IDs (ID-1, ID-2, ...) via global best-pair matching and 5s rolling histories."""
+    """Assigns persistent IDs (ID-1, ID-2, ...) using position, box scale, and appearance matching."""
 
     def __init__(self, window_len: int = 5, max_missed: int = 8) -> None:
         self.window_len = max(1, int(window_len))
@@ -146,28 +161,55 @@ class PersonTracker:
         self._step = 0
         self._last_boxes: dict[str, tuple[float, float, float, float]] = {}
         self._last_seen: dict[str, int] = {}
+        self._hists: dict[str, np.ndarray | None] = {}
         self.histories: dict[str, deque[dict[str, float]]] = {}
 
-    def assign(self, boxes: list[tuple[float, float, float, float]]) -> list[str]:
-        """Globally match current-frame boxes to active tracks without ID stealing or drift."""
+    def assign(
+        self,
+        boxes: list[tuple[float, float, float, float]],
+        bgr: np.ndarray | None = None,
+    ) -> list[str]:
+        """Globally match detections to tracks using IoU, distance, scale ratio, and HSV appearance."""
         self._step += 1
         active_pids = [
             pid for pid, seen in self._last_seen.items() if (self._step - seen) <= self.max_missed
         ]
+        det_hists = [_crop_hist(bgr, box) for box in boxes]
 
         candidates: list[tuple[float, int, str]] = []
         for det_i, box in enumerate(boxes):
             cx, cy = 0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])
-            bw = max(box[2] - box[0], 0.05)
+            bw = max(box[2] - box[0], 0.03)
+            bh = max(box[3] - box[1], 0.03)
+            dh = det_hists[det_i]
+
             for pid in active_pids:
                 prev = self._last_boxes[pid]
+                pw = max(prev[2] - prev[0], 0.03)
+                ph = max(prev[3] - prev[1], 0.03)
+
+                # Reject depth/scale mismatches (prevents foreground person stealing occluded background ID).
+                w_ratio = min(bw, pw) / max(bw, pw)
+                h_ratio = min(bh, ph) / max(bh, ph)
+                if w_ratio < 0.62 or h_ratio < 0.62:
+                    continue
+
                 iou = _box_iou(box, prev)
                 pcx, pcy = 0.5 * (prev[0] + prev[2]), 0.5 * (prev[1] + prev[3])
                 dist = math.hypot(cx - pcx, cy - pcy)
-                max_dist = max(0.28, bw * 1.8)
-                if iou >= 0.10 or dist <= max_dist:
-                    score = iou * 2.0 + max(0.0, 1.0 - dist / max_dist)
-                    candidates.append((score, det_i, pid))
+                max_dist = max(0.28, max(bw, pw) * 1.9)
+                if iou < 0.10 and dist > max_dist:
+                    continue
+
+                scale_sim = 0.5 * (w_ratio + h_ratio)
+                pos_sim = iou * 2.0 + max(0.0, 1.0 - dist / max_dist)
+                app_sim = 0.0
+                phist = self._hists.get(pid)
+                if dh is not None and phist is not None:
+                    app_sim = max(0.0, float(cv2.compareHist(dh, phist, cv2.HISTCMP_CORREL)))
+
+                score = pos_sim + scale_sim * 1.5 + app_sim * 1.2
+                candidates.append((score, det_i, pid))
 
         candidates.sort(key=lambda item: item[0], reverse=True)
         assigned: list[str | None] = [None] * len(boxes)
@@ -180,6 +222,11 @@ class PersonTracker:
             used_pids.add(pid)
             self._last_boxes[pid] = boxes[det_i]
             self._last_seen[pid] = self._step
+            if det_hists[det_i] is not None:
+                prev_h = self._hists.get(pid)
+                self._hists[pid] = (
+                    det_hists[det_i] if prev_h is None else (0.75 * prev_h + 0.25 * det_hists[det_i])
+                )
 
         for det_i, pid in enumerate(assigned):
             if pid is None:
@@ -188,6 +235,7 @@ class PersonTracker:
                 self.histories[new_pid] = deque(maxlen=self.window_len)
                 self._last_boxes[new_pid] = boxes[det_i]
                 self._last_seen[new_pid] = self._step
+                self._hists[new_pid] = det_hists[det_i]
                 assigned[det_i] = new_pid
 
         return [pid for pid in assigned if pid is not None]
@@ -385,7 +433,7 @@ class ChampionPipeline:
         t0 = time.perf_counter()
         faces = self.extractor.extract_all_faces_bgr(bgr)
         boxes = [box for _, box in faces]
-        pids = tracker.assign(boxes) if tracker is not None else [f"ID-{i + 1}" for i in range(len(faces))]
+        pids = tracker.assign(boxes, bgr=bgr) if tracker is not None else [f"ID-{i + 1}" for i in range(len(faces))]
 
         persons: list[dict[str, Any]] = []
         for (feats, box), pid in zip(faces, pids):

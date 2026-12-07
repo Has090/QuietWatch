@@ -16,14 +16,12 @@ import cv2
 import numpy as np
 from flask import Flask, jsonify, render_template, request
 
-from app.champion_pipeline import (
-    DEFAULT_CHAMPION_HEAD,
-    DEFAULT_L2CS_ONNX,
-    DEFAULT_REPNET_ONNX,
-    DEFAULT_YOLO_ONNX,
-    ChampionPipeline,
-)
-from app.pipeline import DEFAULT_HEAD_MODEL, DEFAULT_TASK_MODEL, QuietWatchPipeline
+DEFAULT_TASK_MODEL = Path("models/pretrained/face_landmarker.task")
+DEFAULT_HEAD_MODEL = Path("models/head.pkl")
+DEFAULT_YOLO_ONNX = Path("models/onnx/yolov8n-face.onnx")
+DEFAULT_REPNET_ONNX = Path("models/onnx/sixdrepnet360.onnx")
+DEFAULT_L2CS_ONNX = Path("models/onnx/l2cs_gaze360.onnx")
+DEFAULT_CHAMPION_HEAD = Path("models/head_champion.pkl")
 
 MAX_VIDEO_SECONDS = 20.0
 DEFAULT_WINDOW_SEC = 5.0
@@ -65,8 +63,12 @@ def get_pipeline(backend: str = "mediapipe"):
     with _lock:
         if backend not in _pipelines:
             if backend == "mediapipe":
+                from app.pipeline import QuietWatchPipeline
+
                 _pipelines[backend] = QuietWatchPipeline(DEFAULT_TASK_MODEL, DEFAULT_HEAD_MODEL)
             else:
+                from app.champion_pipeline import ChampionPipeline
+
                 _pipelines[backend] = ChampionPipeline(
                     DEFAULT_YOLO_ONNX,
                     DEFAULT_REPNET_ONNX,
@@ -337,4 +339,5 @@ def analyze_video():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, debug=False, use_reloader=False, threaded=True)

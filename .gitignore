@@ -4,7 +4,8 @@ __pycache__/
 .env
 .dvc/config.local
 data/interim/
-data/features/
+data/features/*.csv
+data/features/*.json
 mlruns/
 *.log
 .pytest_cache/

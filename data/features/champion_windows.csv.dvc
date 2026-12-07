@@ -1,0 +1,5 @@
+outs:
+- md5: 11aeb90d4af8c95422c9e9724e8e3dfc
+  size: 1340358
+  hash: md5
+  path: champion_windows.csv

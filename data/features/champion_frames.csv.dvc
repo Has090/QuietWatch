@@ -1,0 +1,5 @@
+outs:
+- md5: 6fdfbd3cacc5101ff9961483498c3fe1
+  size: 2833150
+  hash: md5
+  path: champion_frames.csv

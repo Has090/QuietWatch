@@ -1,6 +1,12 @@
 import numpy as np
 import pytest
 
+from app.champion_pipeline import (
+    CHAMPION_FRAME_FEATURE_COLS,
+    aggregate_champion_window,
+    build_champion_frame_features,
+    zero_champion_frame_features,
+)
 from app.pipeline import (
     DEFAULT_HEAD_MODEL,
     DEFAULT_TASK_MODEL,
@@ -56,3 +62,22 @@ def test_pipeline_predict_frame_if_model_present():
         assert out["latency_ms"] >= 0.0
     finally:
         pipe.extractor.close()
+
+
+def test_champion_window_aggregation():
+    f1 = build_champion_frame_features(
+        box_norm=(0.2, 0.2, 0.6, 0.8),
+        conf=0.9,
+        pitch_deg=10.0,
+        yaw_deg=-20.0,
+        roll_deg=5.0,
+        gaze_pitch_deg=12.0,
+        gaze_yaw_deg=-15.0,
+    )
+    f2 = zero_champion_frame_features()
+    agg = aggregate_champion_window([f1, f2])
+    assert len(CHAMPION_FRAME_FEATURE_COLS) == 19
+    assert agg["window_n_frames"] == 2.0
+    assert agg["face_detected_rate"] == pytest.approx(0.5)
+    assert agg["abs_yaw_deg_max"] == pytest.approx(20.0)
+    assert agg["head_gaze_yaw_diff_max"] == pytest.approx(5.0)

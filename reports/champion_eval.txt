@@ -1,0 +1,61 @@
+QuietWatch Champion (YOLOv8n-face + 6DRepNet360 + L2CS-Net) — LOSO Evaluation
+Windows: 987 | Features: 73 | Threshold: 0.8
+
+              precision    recall  f1-score   support
+
+      normal     0.6513    0.9451    0.7711       164
+     flagged     0.9880    0.8991    0.9415       823
+
+    accuracy                         0.9068       987
+   macro avg     0.8196    0.9221    0.8563       987
+weighted avg     0.9320    0.9068    0.9132       987
+
+Confusion Matrix (rows=true [normal, flagged], cols=pred [normal, flagged]):
+[[155   9]
+ [ 83 740]]
+
+Per-subject LOSO breakdown:
+{
+  "S1": {
+    "accuracy": 0.8596,
+    "precision": 1.0,
+    "recall": 0.8102,
+    "f1": 0.8951,
+    "f1_macro": 0.8414,
+    "false_positive_rate": 0.0,
+    "false_negative_rate": 0.1898,
+    "roc_auc": 0.9808,
+    "tp": 175,
+    "fp": 0,
+    "tn": 76,
+    "fn": 41
+  },
+  "S2": {
+    "accuracy": 0.9514,
+    "precision": 0.9713,
+    "recall": 0.9713,
+    "f1": 0.9713,
+    "f1_macro": 0.9057,
+    "false_positive_rate": 0.16,
+    "false_negative_rate": 0.0287,
+    "roc_auc": 0.9629,
+    "tp": 271,
+    "fp": 8,
+    "tn": 42,
+    "fn": 8
+  },
+  "S3": {
+    "accuracy": 0.9044,
+    "precision": 0.9966,
+    "recall": 0.8963,
+    "f1": 0.9438,
+    "f1_macro": 0.8114,
+    "false_positive_rate": 0.0263,
+    "false_negative_rate": 0.1037,
+    "roc_auc": 0.966,
+    "tp": 294,
+    "fp": 1,
+    "tn": 37,
+    "fn": 34
+  }
+}

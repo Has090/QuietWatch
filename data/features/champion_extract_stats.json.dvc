@@ -1,0 +1,5 @@
+outs:
+- md5: 15b25ce42ba13f8c6caf3ad325a437f9
+  size: 396
+  hash: md5
+  path: champion_extract_stats.json

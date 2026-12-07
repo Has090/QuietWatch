@@ -1,0 +1,5 @@
+outs:
+- md5: 99dac194757d0c324e87a6cd0c500930
+  size: 663327
+  hash: md5
+  path: head_champion.pkl

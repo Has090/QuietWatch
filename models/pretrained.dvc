@@ -1,6 +1,6 @@
 outs:
-- md5: 63a7a1dfe49ff78045bcc52588989225.dir
-  size: 3758596
-  nfiles: 1
+- md5: 1c6ae0fb9b1956cd9dc2a55d815d0efb.dir
+  size: 200319917
+  nfiles: 4
   hash: md5
   path: pretrained

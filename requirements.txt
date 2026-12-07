@@ -11,3 +11,9 @@ dagshub
 dvc
 pytest
 python-dotenv
+torch
+torchvision
+ultralytics
+safetensors
+gdown
+l2cs @ git+https://github.com/edavalosanaya/L2CS-Net.git@main

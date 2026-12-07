@@ -9,3 +9,5 @@ data/features/*.json
 mlruns/
 *.log
 .pytest_cache/
+*.tar
+*.tar.gz

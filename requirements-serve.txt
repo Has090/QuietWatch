@@ -6,10 +6,8 @@ pandas
 scikit-learn
 opencv-python-headless
 onnxruntime
-mediapipe
 pyyaml
 pillow
 torch
 torchvision
 ultralytics
-safetensors

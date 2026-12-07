@@ -153,6 +153,37 @@
   .status-msg { margin-top: 10px; font-size: 0.84rem; color: var(--muted); min-height: 20px; }
   .status-msg.error { color: var(--red-fg); font-weight: 600; }
 
+  /* Live Progress Bar & Completion Notice */
+  .progress-wrap { display: none; margin-top: 14px; }
+  .progress-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.82rem; font-weight: 600; color: var(--text); margin-bottom: 6px;
+  }
+  .progress-track {
+    width: 100%; height: 9px; border-radius: 999px;
+    background: #E1ECEE; overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--teal) 0%, #159A9E 100%);
+    transition: width 0.35s ease;
+  }
+  .progress-fill.done { background: var(--green-fg); }
+  .done-banner {
+    display: none;
+    margin-top: 12px;
+    padding: 11px 14px;
+    border-radius: 10px;
+    background: var(--green-bg);
+    color: var(--green-fg);
+    font-size: 0.86rem;
+    font-weight: 600;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
   /* Right Sidebar: Active AI Pipeline & Constraints */
   .sidebar-card { display: flex; flex-direction: column; justify-content: space-between; }
   .sidebar-card h2 { margin: 0 0 6px; font-size: 1.1rem; }
@@ -241,6 +272,19 @@
       <div>
         <div class="card-actions">
           <button id="uploadBtn" class="btn btn-primary" style="width: 100%;" {% if not ready %}disabled{% endif %}>Analyze Video</button>
+        </div>
+        <div class="progress-wrap" id="progressWrap">
+          <div class="progress-head">
+            <span id="progressStage">Preparing...</span>
+            <span id="progressPct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+        </div>
+        <div class="done-banner" id="doneBanner">
+          <span>Output is ready in Session Overview</span>
+          <a id="openOverviewLink" href="/session" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.8rem;">Open Session Overview &rarr;</a>
         </div>
         <div id="videoStatus" class="status-msg">
           {% if not ready %}Model files are missing on the server.{% else %}Ready for video analysis.{% endif %}
@@ -347,6 +391,20 @@
     }
   });
 
+  const progressWrap = document.getElementById("progressWrap");
+  const progressStage = document.getElementById("progressStage");
+  const progressPct = document.getElementById("progressPct");
+  const progressFill = document.getElementById("progressFill");
+  const doneBanner = document.getElementById("doneBanner");
+  const openOverviewLink = document.getElementById("openOverviewLink");
+
+  function setNavJobLinks(resultsUrl, timelineUrl) {
+    document.querySelectorAll(".nav-link").forEach(a => {
+      if (a.textContent.includes("Session Overview")) a.href = resultsUrl || "/session";
+      if (a.textContent.includes("Detailed Timeline Log")) a.href = timelineUrl || "/timeline";
+    });
+  }
+
   uploadBtn.onclick = async () => {
     const file = videoFile.files[0];
     if (!file) {
@@ -356,23 +414,68 @@
     }
     uploadBtn.disabled = true;
     uploadBtn.textContent = "Analyzing Video...";
+    doneBanner.style.display = "none";
+    progressWrap.style.display = "block";
+    progressFill.classList.remove("done");
+    progressFill.style.width = "3%";
+    progressPct.textContent = "3%";
+    progressStage.textContent = "Clearing previous session & uploading video...";
     videoStatus.className = "status-msg";
-    videoStatus.textContent = "Tracking students, estimating head pose & gaze, and rendering annotated video...";
+    videoStatus.textContent = "";
+    setNavJobLinks("/session", "/timeline");
 
     try {
       const fd = new FormData();
       fd.append("video", file);
+      fd.append("async", "1");
       const res = await fetch("/analyze_video", { method: "POST", body: fd });
-      const data = await res.json();
+      const startData = await res.json();
       if (!res.ok) {
+        progressWrap.style.display = "none";
         videoStatus.className = "status-msg error";
-        videoStatus.textContent = data.error || "Video analysis failed.";
+        videoStatus.textContent = startData.error || "Video analysis failed.";
         uploadBtn.disabled = false;
         uploadBtn.textContent = "Analyze Video";
         return;
       }
-      window.location.href = data.results_url;
+
+      const poll = setInterval(async () => {
+        try {
+          const sr = await fetch(startData.status_url);
+          const st = await sr.json();
+          const pct = Math.max(0, Math.min(100, Number(st.progress || 0)));
+          progressFill.style.width = pct + "%";
+          progressPct.textContent = pct + "%";
+          progressStage.textContent = st.stage || "Processing...";
+
+          if (st.status === "completed") {
+            clearInterval(poll);
+            progressFill.classList.add("done");
+            openOverviewLink.href = st.results_url;
+            doneBanner.style.display = "flex";
+            setNavJobLinks(st.results_url, st.timeline_url);
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = "Analyze Video";
+            setTimeout(() => { window.location.href = st.results_url; }, 1200);
+          } else if (st.status === "error") {
+            clearInterval(poll);
+            progressWrap.style.display = "none";
+            videoStatus.className = "status-msg error";
+            videoStatus.textContent = st.error || "Video analysis failed.";
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = "Analyze Video";
+          }
+        } catch (err) {
+          clearInterval(poll);
+          progressWrap.style.display = "none";
+          videoStatus.className = "status-msg error";
+          videoStatus.textContent = "Progress check failed: " + err.message;
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = "Analyze Video";
+        }
+      }, 500);
     } catch (err) {
+      progressWrap.style.display = "none";
       videoStatus.className = "status-msg error";
       videoStatus.textContent = "Upload error: " + err.message;
       uploadBtn.disabled = false;
@@ -434,6 +537,10 @@
 
   startBtn.onclick = async () => {
     try {
+      await fetch("/reset_session", { method: "POST" });
+      doneBanner.style.display = "none";
+      progressWrap.style.display = "none";
+      setNavJobLinks("/session", "/timeline");
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       video.srcObject = stream;
       camPlaceholder.style.display = "none";

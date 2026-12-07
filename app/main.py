@@ -41,6 +41,7 @@ _lock = threading.Lock()
 _pipeline: Any = None
 _webcam_tracker = PersonTracker(window_len=WINDOW_SECONDS)
 _jobs: dict[str, dict[str, Any]] = {}
+_job_status: dict[str, dict[str, Any]] = {}
 _job_order: deque[str] = deque()
 _job_root = Path(tempfile.gettempdir()) / "quietwatch_jobs"
 _job_root.mkdir(parents=True, exist_ok=True)
@@ -110,6 +111,19 @@ def _transcode_h264(raw_mp4: Path, out_mp4: Path) -> Path:
     return out_mp4
 
 
+def _clear_all_jobs() -> None:
+    """Remove all previously stored reports and rendered output videos."""
+    global _webcam_tracker
+    with _lock:
+        for old in _jobs.values():
+            if old.get("video_path"):
+                Path(old["video_path"]).unlink(missing_ok=True)
+        _jobs.clear()
+        _job_order.clear()
+        _job_status.clear()
+        _webcam_tracker = PersonTracker(window_len=WINDOW_SECONDS)
+
+
 def _store_job(job_id: str, payload: dict[str, Any]) -> None:
     with _lock:
         _jobs[job_id] = payload
@@ -119,6 +133,13 @@ def _store_job(job_id: str, payload: dict[str, Any]) -> None:
             old = _jobs.pop(old_id, None)
             if old and old.get("video_path"):
                 Path(old["video_path"]).unlink(missing_ok=True)
+
+
+def _set_job_status(job_id: str, **fields: Any) -> None:
+    with _lock:
+        cur = _job_status.get(job_id, {})
+        cur.update(fields)
+        _job_status[job_id] = cur
 
 
 def _decode_frame_request() -> np.ndarray | None:
@@ -404,41 +425,46 @@ def analyze_frame():
         return jsonify(error=str(exc)), 500
 
 
-@app.post("/analyze_video")
-def analyze_video():
-    if "video" not in request.files or not request.files["video"].filename:
-        with _lock:
-            _metrics_state["errors_total"] += 1
-        return jsonify(error="No video file uploaded."), 400
+@app.post("/reset_session")
+def reset_session():
+    """Clear previous reports, rendered videos, and webcam tracker state."""
+    _clear_all_jobs()
+    return jsonify(status="cleared")
 
-    uploaded = request.files["video"]
-    suffix = Path(uploaded.filename).suffix or ".mp4"
-    tmp_in: Path | None = None
-    job_id = uuid.uuid4().hex[:10]
+
+@app.get("/status/<job_id>")
+def job_status(job_id: str):
+    with _lock:
+        st = _job_status.get(job_id)
+    if st is None:
+        return jsonify(error="Job not found."), 404
+    return jsonify(st)
+
+
+def _run_video_job(job_id: str, tmp_in: Path, filename: str) -> dict[str, Any]:
+    """Process an uploaded video, update live progress, render annotated MP4, and store results."""
     raw_out = _job_root / f"{job_id}_raw.mp4"
     final_out = _job_root / f"{job_id}.mp4"
-
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            uploaded.save(tmp.name)
-            tmp_in = Path(tmp.name)
-
+        _set_job_status(job_id, status="processing", progress=5, stage="Reading video metadata...")
         cap = cv2.VideoCapture(str(tmp_in))
         if not cap.isOpened():
-            return jsonify(error="Could not open uploaded video."), 400
+            raise ValueError("Could not open uploaded video.")
 
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 640)
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 480)
         frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         duration_sec = frame_count / fps if frame_count > 0 else 0.0
+        est_secs = max(1, int(round(min(duration_sec, MAX_VIDEO_SECONDS)))) if duration_sec > 0 else 1
 
         if duration_sec > MAX_VIDEO_SECONDS + 1.0:
             cap.release()
-            return jsonify(
-                error=f"Video is {duration_sec:.1f}s long. Maximum allowed duration is {int(MAX_VIDEO_SECONDS)}s."
-            ), 400
+            raise ValueError(
+                f"Video is {duration_sec:.1f}s long. Maximum allowed duration is {int(MAX_VIDEO_SECONDS)}s."
+            )
 
+        _set_job_status(job_id, progress=10, stage="Loading 3-model ONNX pipeline...")
         pipe = get_pipeline()
         tracker = PersonTracker(window_len=WINDOW_SECONDS)
         writer = cv2.VideoWriter(str(raw_out), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
@@ -462,6 +488,12 @@ def analyze_video():
             if cur_sec != last_sec:
                 last_sec = cur_sec
                 sampled_seconds += 1
+                pct = min(85, 12 + int(73 * sampled_seconds / max(est_secs, 1)))
+                _set_job_status(
+                    job_id,
+                    progress=pct,
+                    stage=f"Analyzing second {sampled_seconds} of {est_secs}...",
+                )
                 pred = pipe.predict_frame(frame, tracker=tracker)
                 active_dets = pred["persons"]
                 for p in active_dets:
@@ -490,8 +522,9 @@ def analyze_video():
 
         if frame_idx == 0:
             raw_out.unlink(missing_ok=True)
-            return jsonify(error="No readable frames found in video."), 400
+            raise ValueError("No readable frames found in video.")
 
+        _set_job_status(job_id, progress=92, stage="Encoding annotated output video...")
         video_out = _transcode_h264(raw_out, final_out)
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
         actual_duration = round(frame_idx / fps, 2)
@@ -501,7 +534,7 @@ def analyze_video():
 
         job_data = {
             "job_id": job_id,
-            "filename": uploaded.filename,
+            "filename": filename,
             "duration_sec": actual_duration,
             "sampled_seconds": sampled_seconds,
             "total_frames": frame_idx,
@@ -532,17 +565,75 @@ def analyze_video():
                 _metrics_state["recent_yaws"].append(float(ev["yaw_deg"]))
                 _metrics_state["recent_pitches"].append(float(ev["pitch_deg"]))
 
-        resp = {k: v for k, v in job_data.items() if k != "video_path"}
-        return jsonify(resp)
+        _set_job_status(
+            job_id,
+            status="completed",
+            progress=100,
+            stage="Analysis complete! Output is ready in Session Overview.",
+            results_url=job_data["results_url"],
+            timeline_url=job_data["timeline_url"],
+        )
+        return job_data
     except Exception as exc:
         with _lock:
             _metrics_state["errors_total"] += 1
         raw_out.unlink(missing_ok=True)
         final_out.unlink(missing_ok=True)
-        return jsonify(error=str(exc)), 500
+        _set_job_status(job_id, status="error", progress=0, stage="Failed", error=str(exc))
+        raise
     finally:
-        if tmp_in and tmp_in.exists():
+        if tmp_in.exists():
             tmp_in.unlink(missing_ok=True)
+
+
+@app.post("/analyze_video")
+def analyze_video():
+    if "video" not in request.files or not request.files["video"].filename:
+        with _lock:
+            _metrics_state["errors_total"] += 1
+        return jsonify(error="No video file uploaded."), 400
+
+    # Clear any existing reports/outputs as soon as a new video is uploaded.
+    _clear_all_jobs()
+
+    uploaded = request.files["video"]
+    filename = uploaded.filename
+    suffix = Path(filename).suffix or ".mp4"
+    job_id = uuid.uuid4().hex[:10]
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        uploaded.save(tmp.name)
+        tmp_in = Path(tmp.name)
+
+    run_async = request.form.get("async", "0") == "1"
+    if run_async:
+        _set_job_status(job_id, status="processing", progress=2, stage="Upload received, starting analysis...")
+
+        def _worker() -> None:
+            try:
+                _run_video_job(job_id, tmp_in, filename)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return (
+            jsonify(
+                job_id=job_id,
+                status="processing",
+                status_url=f"/status/{job_id}",
+                results_url=f"/results/{job_id}",
+                timeline_url=f"/timeline/{job_id}",
+            ),
+            202,
+        )
+
+    try:
+        job_data = _run_video_job(job_id, tmp_in, filename)
+        resp = {k: v for k, v in job_data.items() if k != "video_path"}
+        return jsonify(resp)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception as exc:
+        return jsonify(error=str(exc)), 500
 
 
 if __name__ == "__main__":

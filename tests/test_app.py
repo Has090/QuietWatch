@@ -154,6 +154,11 @@ def test_analyze_frame_and_video_end_to_end():
         csv_resp = client.get(vdata["csv_url"])
         assert csv_resp.status_code == 200
         assert b"PERSON_SUMMARY" in csv_resp.data
+
+        # Resetting session must clear old report and output video.
+        reset_resp = client.post("/reset_session")
+        assert reset_resp.status_code == 200
+        assert client.get(vdata["results_url"]).status_code == 404
     finally:
         vid_path.unlink(missing_ok=True)
 

@@ -42,6 +42,11 @@ def test_index_health_and_metrics():
     for key in ("requests_total", "flag_rate", "avg_latency_ms", "drift"):
         assert key in payload
 
+    prom = client.get("/metrics/prometheus")
+    assert prom.status_code == 200
+    assert b"quietwatch_requests_total" in prom.data
+    assert b"quietwatch_drift_yaw_zscore" in prom.data
+
 
 def test_analyze_endpoints_reject_missing_input():
     client = app.test_client()
@@ -171,6 +176,15 @@ def test_evaluation_gate_pass_and_fail():
     bad, reasons = evaluate_gate({"f1": 0.80, "false_positive_rate": 0.25, "latency_ms": 400}, gate_cfg)
     assert not bad
     assert len(reasons) == 3
+
+    # Benchmark regression must be blocked even if absolute min_f1 is met.
+    reg, r_reasons = evaluate_gate(
+        {"f1": 0.91, "false_positive_rate": 0.09, "latency_ms": 40},
+        gate_cfg,
+        benchmark={"f1": 0.96, "false_positive_rate": 0.05},
+    )
+    assert not reg
+    assert len(r_reasons) == 2
 
 
 def test_eval_videos_true_label_lookup():

@@ -24,13 +24,16 @@ jobs:
             flask numpy pandas scikit-learn opencv-python-headless onnxruntime \
             mediapipe pyyaml pillow pytest torch torchvision ultralytics safetensors
 
+      - name: Run data validation
+        run: python -m src.validate_data
+
       - name: Run unit and API tests
         run: pytest tests/ -v
 
       - name: Run model evaluation gates
         run: |
           python -m src.gate --metrics metrics.json
-          python -m src.gate --metrics metrics_champion.json
+          python -m src.gate --metrics metrics_champion.json --benchmark metrics.json
 
   build-and-push:
     needs: test-and-gate

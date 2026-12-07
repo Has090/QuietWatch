@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from collections import deque
@@ -415,17 +416,54 @@ class ChampionPipeline:
         self.model = bundle["model"]
         self.feature_cols: list[str] = bundle["feature_cols"]
         self.threshold: float = float(bundle.get("threshold", 0.8))
+        self._importances: np.ndarray = np.asarray(
+            getattr(self.model, "feature_importances_", np.ones(len(self.feature_cols))),
+            dtype=np.float64,
+        )
+        stats_path = Path("models/champion_baseline_stats.json")
+        if stats_path.exists():
+            stats = json.loads(stats_path.read_text())
+            self._ref_means = stats.get("normal_means", {})
+            self._ref_stds = stats.get("normal_stds", {})
+        else:
+            self._ref_means = {}
+            self._ref_stds = {}
+
+    def explain_window(self, agg: dict[str, float], top_k: int = 3) -> list[dict[str, Any]]:
+        """Compute lightweight top-k feature contributions (importance * |z-score|) in <0.05ms."""
+        scored: list[tuple[float, str, float, float]] = []
+        for idx, col in enumerate(self.feature_cols):
+            val = float(agg.get(col, 0.0))
+            mean = float(self._ref_means.get(col, 0.0))
+            std = max(float(self._ref_stds.get(col, 1.0)), 1e-3)
+            z = abs(val - mean) / std
+            imp = float(self._importances[idx]) if idx < len(self._importances) else 1.0
+            scored.append((imp * z, col, val, z))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        total = sum(s[0] for s in scored[:top_k]) or 1.0
+        return [
+            {
+                "feature": col,
+                "value": round(val, 2),
+                "z_score": round(z, 2),
+                "share_pct": round(100.0 * score / total, 1),
+            }
+            for score, col, val, z in scored[:top_k]
+        ]
 
     def predict_window(self, frame_rows: list[dict[str, float]]) -> dict[str, Any]:
         agg = aggregate_champion_window(frame_rows)
         vec = np.array([[agg.get(c, 0.0) for c in self.feature_cols]], dtype=np.float64)
         prob = float(self.model.predict_proba(vec)[0, 1])
         flagged = prob >= self.threshold
+        explanations = self.explain_window(agg, top_k=3)
         return {
             "label": "flagged" if flagged else "normal",
             "flagged": bool(flagged),
             "probability": round(prob, 4),
             "face_detected_rate": round(agg["face_detected_rate"], 4),
+            "explanations": explanations,
+            "top_reason": ", ".join(f"{e['feature']}={e['value']} ({e['share_pct']}%)" for e in explanations[:2]),
         }
 
     def predict_frame(self, bgr: np.ndarray, tracker: PersonTracker | None = None) -> dict[str, Any]:

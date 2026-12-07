@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>QuietWatch — Drift &amp; Closed-Loop Retraining Report</title>
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; background:#F0F6F7; color:#13262B; margin:0; padding:28px 36px; }
+  h1 { margin:0 0 6px; } p.sub { color:#5A7178; margin:0 0 22px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; margin-bottom:22px; }
+  .card { background:#FFF; border:1px solid #DCE8EA; border-radius:14px; padding:18px 20px; box-shadow:0 6px 18px rgba(19,38,43,0.05); margin-bottom:20px; }
+  .k { font-size:0.75rem; font-weight:700; color:#0F6B6E; text-transform:uppercase; }
+  .v { font-size:1.45rem; font-weight:700; margin-top:4px; }
+  table { width:100%; border-collapse:collapse; font-size:0.9rem; }
+  th { text-align:left; padding:10px 12px; color:#0F6B6E; border-bottom:1.5px solid #DCE8EA; background:#F7FBFC; }
+  td { padding:10px 12px; border-bottom:1px solid #EDF3F4; }
+  .pill { padding:3px 10px; border-radius:999px; font-size:0.76rem; font-weight:700; }
+  .ok { background:#E6F6EC; color:#1E7E48; } .bad { background:#FDECEC; color:#C93B3B; }
+</style>
+</head>
+<body>
+  <h1>QuietWatch — Live Data Drift &amp; Closed-Loop Retraining Report</h1>
+  <p class="sub">Simulated classroom camera tilt (+22&deg; yaw, +14&deg; pitch) on held-out subject S3, automated drift alert, challenger retraining, and evaluation gate check.</p>
+  <div class="grid">
+    <div class="card"><div class="k">Drifted Features</div><div class="v">8 / 8</div></div>
+    <div class="card"><div class="k">Champion v2 (Clean S3)</div><div class="v">F1 0.9438 | FPR 0.0263</div></div>
+    <div class="card"><div class="k">Champion v2 (Drifted S3)</div><div class="v">F1 0.9606 | FPR 0.0526</div></div>
+    <div class="card"><div class="k">Retrained Challenger (Drifted S3)</div><div class="v">F1 0.9506 | FPR 0.0263</div></div>
+  </div>
+  <div class="card">
+    <h2>1. Feature Drift Analysis (Reference vs. Shifted Production Batch)</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Reference Mean</th><th>Drifted Mean</th><th>Z-Shift</th><th>KS Stat</th><th>p-value</th><th>Status</th></tr></thead>
+      <tbody><tr><td><code>yaw_deg_mean</code></td><td>-18.18</td><td>-12.56</td><td>0.31</td><td>0.1637</td><td>7.29e-06</td><td><span class='pill bad'>DRIFT</span></td></tr>
+<tr><td><code>pitch_deg_mean</code></td><td>6.69</td><td>4.45</td><td>0.02</td><td>0.2088</td><td>2.83e-09</td><td><span class='pill bad'>DRIFT</span></td></tr>
+<tr><td><code>abs_yaw_deg_mean</code></td><td>23.53</td><td>54.61</td><td>2.54</td><td>0.687</td><td>1.3e-104</td><td><span class='pill bad'>DRIFT</span></td></tr>
+<tr><td><code>abs_pitch_deg_mean</code></td><td>83.39</td><td>95.01</td><td>0.18</td><td>0.2642</td><td>1.23e-14</td><td><span class='pill bad'>DRIFT</span></td></tr>
+<tr><td><code>gaze_yaw_deg_mean</code></td><td>-3.24</td><td>-4.55</td><td>0.05</td><td>0.2479</td><td>6.25e-13</td><td><span class='pill bad'>DRIFT</span></td></tr>
+<tr><td><code>gaze_pitch_deg_mean</code></td><td>-6.28</td><td>10.01</td><td>0.38</td><td>0.2986</td><td>1.25e-18</td><td><span class='pill bad'>DRIFT</span></td></tr>
+<tr><td><code>head_mag_deg_mean</code></td><td>90.15</td><td>113.28</td><td>0.36</td><td>0.3026</td><td>3.93e-19</td><td><span class='pill bad'>DRIFT</span></td></tr>
+<tr><td><code>gaze_mag_deg_mean</code></td><td>44.34</td><td>61.28</td><td>0.64</td><td>0.3757</td><td>1.75e-29</td><td><span class='pill bad'>DRIFT</span></td></tr></tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>2. Automated Gate Verdict &amp; Safe Promotion / Rollback Policy</h2>
+    <p><strong>Fixed Clean Benchmark Gate:</strong> <span class="pill ok">PASSED</span></p>
+    <p><strong>Gate Notes:</strong> Challenger recovered drifted accuracy while passing fixed clean benchmark gate (safe to promote).</p>
+    <p><strong>Rollback Command:</strong> <code>python -m src.gate --rollback</code> (restores MLflow alias <code>champion</code> &rarr; <code>previous</code>).</p>
+  </div>
+</body>
+</html>

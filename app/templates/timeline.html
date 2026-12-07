@@ -117,6 +117,7 @@
             <th>Head Yaw / Pitch / Roll</th>
             <th>Gaze Yaw / Pitch</th>
             <th>Movement Cue</th>
+            <th>Model Explanation</th>
           </tr>
         </thead>
         <tbody id="timelineBody"></tbody>
@@ -159,6 +160,7 @@
         <td>${ev.yaw_deg}&deg; / ${ev.pitch_deg}&deg; / ${ev.roll_deg}&deg;</td>
         <td>${ev.gaze_yaw_deg}&deg; / ${ev.gaze_pitch_deg}&deg;</td>
         <td>${ev.movement}</td>
+        <td style="font-size:0.8rem; color:var(--muted);">${ev.top_reason || "—"}</td>
       </tr>
     `).join("");
 
@@ -187,6 +189,7 @@
       "gaze_yaw_deg",
       "gaze_pitch_deg",
       "movement_cue",
+      "model_explanation",
     ];
     const rows = EVENTS.map(ev => [
       ev.second,
@@ -199,6 +202,7 @@
       ev.gaze_yaw_deg,
       ev.gaze_pitch_deg,
       ev.movement,
+      ev.top_reason || "",
     ]);
     const csv = [headers, ...rows]
       .map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))

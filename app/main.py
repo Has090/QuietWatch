@@ -398,6 +398,48 @@ def metrics():
         )
 
 
+@app.get("/metrics/prometheus")
+def metrics_prometheus():
+    """Expose live service latency, error rate, flag rate, and drift in Prometheus text format."""
+    with _lock:
+        lats = list(_metrics_state["latencies_ms"])
+        avg_lat = float(np.mean(lats)) if lats else 0.0
+        total_e = int(_metrics_state["total_events"])
+        flagged_e = int(_metrics_state["flagged_events"])
+        flag_rate = round(flagged_e / total_e, 4) if total_e else 0.0
+        drift = _drift_summary()
+        yaw_z = float(drift.get("yaw_zscore", 0.0))
+        drift_warn = 1 if drift.get("status") == "drift_warning" else 0
+        lines = [
+            "# HELP quietwatch_requests_total Total inference requests handled.",
+            "# TYPE quietwatch_requests_total counter",
+            f"quietwatch_requests_total {int(_metrics_state['requests_total'])}",
+            "# HELP quietwatch_frame_requests_total Total live webcam frame requests.",
+            "# TYPE quietwatch_frame_requests_total counter",
+            f"quietwatch_frame_requests_total {int(_metrics_state['frame_requests'])}",
+            "# HELP quietwatch_video_requests_total Total video analysis requests.",
+            "# TYPE quietwatch_video_requests_total counter",
+            f"quietwatch_video_requests_total {int(_metrics_state['video_requests'])}",
+            "# HELP quietwatch_errors_total Total inference errors.",
+            "# TYPE quietwatch_errors_total counter",
+            f"quietwatch_errors_total {int(_metrics_state['errors_total'])}",
+            "# HELP quietwatch_flag_rate Fraction of person-second events flagged.",
+            "# TYPE quietwatch_flag_rate gauge",
+            f"quietwatch_flag_rate {flag_rate}",
+            "# HELP quietwatch_avg_latency_ms Rolling average inference latency in milliseconds.",
+            "# TYPE quietwatch_avg_latency_ms gauge",
+            f"quietwatch_avg_latency_ms {round(avg_lat, 2)}",
+            "# HELP quietwatch_drift_yaw_zscore Incoming head-yaw mean z-score vs normal baseline.",
+            "# TYPE quietwatch_drift_yaw_zscore gauge",
+            f"quietwatch_drift_yaw_zscore {yaw_z}",
+            "# HELP quietwatch_drift_warning 1 when yaw z-score exceeds drift threshold (2.5), else 0.",
+            "# TYPE quietwatch_drift_warning gauge",
+            f"quietwatch_drift_warning {drift_warn}",
+            "",
+        ]
+    return Response("\n".join(lines), mimetype="text/plain; version=0.0.4; charset=utf-8")
+
+
 @app.post("/analyze_frame")
 def analyze_frame():
     bgr = _decode_frame_request()
@@ -555,6 +597,7 @@ def _run_video_job(
                             "gaze_yaw_deg": p["gaze_yaw_deg"],
                             "gaze_pitch_deg": p["gaze_pitch_deg"],
                             "movement": p["movement"],
+                            "top_reason": p.get("top_reason", ""),
                         }
                     )
 

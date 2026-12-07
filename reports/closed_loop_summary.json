@@ -1,0 +1,136 @@
+{
+  "drifted_feature_count": 8,
+  "drift_features": [
+    {
+      "feature": "yaw_deg_mean",
+      "ref_mean": -18.18,
+      "drifted_mean": -12.56,
+      "z_shift": 0.31,
+      "ks_stat": 0.1637,
+      "p_value": 7.29e-06,
+      "drifted": true
+    },
+    {
+      "feature": "pitch_deg_mean",
+      "ref_mean": 6.69,
+      "drifted_mean": 4.45,
+      "z_shift": 0.02,
+      "ks_stat": 0.2088,
+      "p_value": 2.83e-09,
+      "drifted": true
+    },
+    {
+      "feature": "abs_yaw_deg_mean",
+      "ref_mean": 23.53,
+      "drifted_mean": 54.61,
+      "z_shift": 2.54,
+      "ks_stat": 0.687,
+      "p_value": 1.3e-104,
+      "drifted": true
+    },
+    {
+      "feature": "abs_pitch_deg_mean",
+      "ref_mean": 83.39,
+      "drifted_mean": 95.01,
+      "z_shift": 0.18,
+      "ks_stat": 0.2642,
+      "p_value": 1.23e-14,
+      "drifted": true
+    },
+    {
+      "feature": "gaze_yaw_deg_mean",
+      "ref_mean": -3.24,
+      "drifted_mean": -4.55,
+      "z_shift": 0.05,
+      "ks_stat": 0.2479,
+      "p_value": 6.25e-13,
+      "drifted": true
+    },
+    {
+      "feature": "gaze_pitch_deg_mean",
+      "ref_mean": -6.28,
+      "drifted_mean": 10.01,
+      "z_shift": 0.38,
+      "ks_stat": 0.2986,
+      "p_value": 1.25e-18,
+      "drifted": true
+    },
+    {
+      "feature": "head_mag_deg_mean",
+      "ref_mean": 90.15,
+      "drifted_mean": 113.28,
+      "z_shift": 0.36,
+      "ks_stat": 0.3026,
+      "p_value": 3.93e-19,
+      "drifted": true
+    },
+    {
+      "feature": "gaze_mag_deg_mean",
+      "ref_mean": 44.34,
+      "drifted_mean": 61.28,
+      "z_shift": 0.64,
+      "ks_stat": 0.3757,
+      "p_value": 1.75e-29,
+      "drifted": true
+    }
+  ],
+  "champion_clean": {
+    "accuracy": 0.9044,
+    "precision": 0.9966,
+    "recall": 0.8963,
+    "f1": 0.9438,
+    "f1_macro": 0.8114,
+    "false_positive_rate": 0.0263,
+    "false_negative_rate": 0.1037,
+    "roc_auc": 0.966,
+    "tp": 294,
+    "fp": 1,
+    "tn": 37,
+    "fn": 34
+  },
+  "champion_drifted": {
+    "accuracy": 0.9317,
+    "precision": 0.9935,
+    "recall": 0.9299,
+    "f1": 0.9606,
+    "f1_macro": 0.8514,
+    "false_positive_rate": 0.0526,
+    "false_negative_rate": 0.0701,
+    "roc_auc": 0.9752,
+    "tp": 305,
+    "fp": 2,
+    "tn": 36,
+    "fn": 23
+  },
+  "challenger_clean": {
+    "accuracy": 0.9098,
+    "precision": 0.9966,
+    "recall": 0.9024,
+    "f1": 0.9472,
+    "f1_macro": 0.8194,
+    "false_positive_rate": 0.0263,
+    "false_negative_rate": 0.0976,
+    "roc_auc": 0.96,
+    "tp": 296,
+    "fp": 1,
+    "tn": 37,
+    "fn": 32,
+    "latency_ms": 26.7
+  },
+  "challenger_drifted": {
+    "accuracy": 0.9153,
+    "precision": 0.9967,
+    "recall": 0.9085,
+    "f1": 0.9506,
+    "f1_macro": 0.8277,
+    "false_positive_rate": 0.0263,
+    "false_negative_rate": 0.0915,
+    "roc_auc": 0.9726,
+    "tp": 298,
+    "fp": 1,
+    "tn": 37,
+    "fn": 30
+  },
+  "gate_passed": true,
+  "gate_message": "Challenger recovered drifted accuracy while passing fixed clean benchmark gate (safe to promote)."
+}

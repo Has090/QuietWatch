@@ -1,11 +1,71 @@
 name: ci
-on: [push, pull_request]
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
 jobs:
-  test:
+  test-and-gate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
-        with: { python-version: "3.10" }
-      - run: pip install -r requirements.txt
-      - run: pytest tests/
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies (CPU PyTorch)
+        run: |
+          pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            flask numpy pandas scikit-learn opencv-python-headless onnxruntime \
+            mediapipe pyyaml pillow pytest torch torchvision ultralytics safetensors
+
+      - name: Run unit and API tests
+        run: pytest tests/ -v
+
+      - name: Run model evaluation gates
+        run: |
+          python -m src.gate --metrics metrics.json
+          python -m src.gate --metrics metrics_champion.json
+
+  build-and-push:
+    needs: test-and-gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pull DVC models (when DagsHub secrets are configured)
+        if: ${{ secrets.DAGSHUB_USER != '' && secrets.DAGSHUB_TOKEN != '' }}
+        env:
+          DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          pip install dvc
+          dvc remote modify dagshub --local auth basic
+          dvc remote modify dagshub --local user "$DAGSHUB_USER"
+          dvc remote modify dagshub --local password "$DAGSHUB_TOKEN"
+          dvc pull models/pretrained.dvc models/head_champion.pkl.dvc train_head
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/has090/quietwatch:${{ github.sha }}
+            ghcr.io/has090/quietwatch:latest

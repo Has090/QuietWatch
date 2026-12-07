@@ -1,0 +1,15 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+flask
+gunicorn
+numpy
+pandas
+scikit-learn
+opencv-python-headless
+onnxruntime
+mediapipe
+pyyaml
+pillow
+torch
+torchvision
+ultralytics
+safetensors

@@ -1,8 +1,213 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>QuietWatch</title></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuietWatch — Exam Gaze &amp; Head-Pose Monitor</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --green: #22c55e; --red: #ef4444; --accent: #38bdf8; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .wrap { max-width: 1100px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin: 4px 0 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+    .card { background: var(--card); border-radius: 12px; padding: 18px; border: 1px solid #334155; }
+    .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    select, button, input[type="file"] { background: #0f172a; color: var(--text); border: 1px solid #475569; border-radius: 8px; padding: 8px 12px; font-size: 0.9rem; }
+    button { background: var(--accent); color: #0f172a; font-weight: 600; border: none; cursor: pointer; }
+    button.secondary { background: #334155; color: var(--text); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .stage { position: relative; width: 100%; background: #020617; border-radius: 8px; overflow: hidden; min-height: 240px; }
+    video, #overlay, #videoPreview { width: 100%; display: block; border-radius: 8px; }
+    #overlay { position: absolute; inset: 0; pointer-events: none; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 0.8rem; }
+    .normal { background: rgba(34, 197, 94, 0.2); color: var(--green); }
+    .flagged { background: rgba(239, 68, 68, 0.2); color: var(--red); }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #334155; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 12px; }
+    .kpi { background: #0f172a; padding: 10px; border-radius: 8px; border: 1px solid #334155; }
+    .kpi .k { color: var(--muted); font-size: 0.75rem; }
+    .kpi .v { font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
+    .status-line { color: var(--muted); font-size: 0.88rem; margin-top: 8px; }
+  </style>
+</head>
 <body>
-  <h1>QuietWatch</h1>
-  <p>Flags head pose and gaze patterns for human review.</p>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>QuietWatch</h1>
+        <p class="sub">Flags head-pose and gaze patterns for human review (in-memory only, no frames stored).</p>
+      </div>
+      <div class="row">
+        <label for="backend">Backend:</label>
+        <select id="backend">
+          <option value="mediapipe" {% if not backends.mediapipe %}disabled{% endif %}>MediaPipe (Fast CPU)</option>
+          <option value="champion" {% if not backends.champion %}disabled{% endif %}>Champion ONNX (YOLO + 6DRepNet360 + L2CS)</option>
+        </select>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Live Webcam</h2>
+        <div class="row">
+          <button id="startCam">Start Webcam</button>
+          <button id="stopCam" class="secondary" disabled>Stop</button>
+          <span id="camBadge" class="badge normal">IDLE</span>
+        </div>
+        <div class="stage">
+          <video id="webcam" autoplay playsinline muted></video>
+          <canvas id="overlay"></canvas>
+        </div>
+        <div id="camInfo" class="status-line">Click Start Webcam to stream frames to /analyze_frame.</div>
+      </section>
+
+      <section class="card">
+        <h2>2. Upload Video (Max {{ max_video_sec }}s, 5s Windows)</h2>
+        <div class="row">
+          <input id="videoFile" type="file" accept="video/*">
+          <button id="uploadBtn">Analyze Video</button>
+        </div>
+        <div id="videoStatus" class="status-line">Upload a short clip (up to {{ max_video_sec }} seconds).</div>
+        <img id="videoPreview" alt="" style="display:none; margin-top:10px;">
+        <div id="timelineWrap"></div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top: 18px;">
+      <h2>3. Live Service Metrics (<code>GET /metrics</code>)</h2>
+      <div class="metrics" id="metricsBox">
+        <div class="kpi"><div class="k">Requests</div><div class="v" id="mReq">0</div></div>
+        <div class="kpi"><div class="k">Flag Rate</div><div class="v" id="mFlag">0%</div></div>
+        <div class="kpi"><div class="k">Avg Latency</div><div class="v" id="mLat">0 ms</div></div>
+        <div class="kpi"><div class="k">Avg FPS</div><div class="v" id="mFps">0</div></div>
+        <div class="kpi"><div class="k">Drift Status</div><div class="v" id="mDrift">ok</div></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const video = document.getElementById("webcam");
+    const overlay = document.getElementById("overlay");
+    const ctx = overlay.getContext("2d");
+    const capture = document.createElement("canvas");
+    const capCtx = capture.getContext("2d");
+    const backendEl = document.getElementById("backend");
+    const startBtn = document.getElementById("startCam");
+    const stopBtn = document.getElementById("stopCam");
+    const camBadge = document.getElementById("camBadge");
+    const camInfo = document.getElementById("camInfo");
+
+    let stream = null;
+    let timer = null;
+    let busy = false;
+
+    async function refreshMetrics() {
+      try {
+        const m = await (await fetch("/metrics")).json();
+        document.getElementById("mReq").textContent = m.requests_total;
+        document.getElementById("mFlag").textContent = (m.flag_rate * 100).toFixed(1) + "%";
+        document.getElementById("mLat").textContent = m.avg_latency_ms + " ms";
+        document.getElementById("mFps").textContent = m.avg_fps;
+        document.getElementById("mDrift").textContent = m.drift?.status || "ok";
+      } catch (_) {}
+    }
+
+    async function sendFrame() {
+      if (busy || !video.videoWidth) return;
+      busy = true;
+      try {
+        capture.width = video.videoWidth;
+        capture.height = video.videoHeight;
+        overlay.width = video.videoWidth;
+        overlay.height = video.videoHeight;
+        capCtx.drawImage(video, 0, 0);
+        const image = capture.toDataURL("image/jpeg", 0.75);
+        const res = await fetch("/analyze_frame", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image, backend: backendEl.value }),
+        });
+        const data = await res.json();
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+        if (!res.ok) {
+          camInfo.textContent = "Error: " + (data.error || res.status);
+          return;
+        }
+        const isFlagged = Boolean(data.flagged);
+        camBadge.textContent = data.label.toUpperCase();
+        camBadge.className = "badge " + (isFlagged ? "flagged" : "normal");
+        if (data.box) {
+          const [x1, y1, x2, y2] = data.box;
+          ctx.strokeStyle = isFlagged ? "#ef4444" : "#22c55e";
+          ctx.lineWidth = 4;
+          ctx.strokeRect(x1 * overlay.width, y1 * overlay.height, (x2 - x1) * overlay.width, (y2 - y1) * overlay.height);
+        }
+        camInfo.textContent = `Prob: ${data.probability} | Yaw: ${data.yaw_deg}° | Pitch: ${data.pitch_deg}° | ${data.latency_ms} ms`;
+        refreshMetrics();
+      } finally {
+        busy = false;
+      }
+    }
+
+    startBtn.onclick = async () => {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      video.srcObject = stream;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      timer = setInterval(sendFrame, 450);
+    };
+
+    stopBtn.onclick = () => {
+      if (timer) clearInterval(timer);
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      camBadge.textContent = "IDLE";
+      camBadge.className = "badge normal";
+    };
+
+    document.getElementById("uploadBtn").onclick = async () => {
+      const file = document.getElementById("videoFile").files[0];
+      const status = document.getElementById("videoStatus");
+      const preview = document.getElementById("videoPreview");
+      const wrap = document.getElementById("timelineWrap");
+      if (!file) { status.textContent = "Please choose a video file first."; return; }
+      status.textContent = "Analyzing video (this may take a few seconds on CPU)...";
+      wrap.innerHTML = "";
+      preview.style.display = "none";
+
+      const fd = new FormData();
+      fd.append("video", file);
+      fd.append("backend", backendEl.value);
+      const res = await fetch("/analyze_video", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        status.textContent = "Error: " + (data.error || res.status);
+        return;
+      }
+      status.textContent = `Done (${data.duration_sec}s, ${data.sampled_frames} frames, ${data.flagged_windows}/${data.total_windows} flagged windows, ${data.total_elapsed_ms} ms)`;
+      if (data.preview_image) {
+        preview.src = data.preview_image;
+        preview.style.display = "block";
+      }
+      const rows = data.windows.map(w => `
+        <tr>
+          <td>${w.start_sec}s – ${w.end_sec}s</td>
+          <td><span class="badge ${w.flagged ? "flagged" : "normal"}">${w.label.toUpperCase()}</span></td>
+          <td>${w.probability}</td>
+          <td>${(w.face_detected_rate * 100).toFixed(0)}%</td>
+        </tr>`).join("");
+      wrap.innerHTML = `<table><thead><tr><th>Window</th><th>Result</th><th>Prob</th><th>Face Rate</th></tr></thead><tbody>${rows}</tbody></table>`;
+      refreshMetrics();
+    };
+
+    refreshMetrics();
+  </script>
 </body>
 </html>

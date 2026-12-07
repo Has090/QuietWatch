@@ -10,7 +10,6 @@ from typing import Any
 import cv2
 import joblib
 import numpy as np
-import onnxruntime as ort
 import pandas as pd
 import torch
 import torchvision.transforms as T
@@ -116,6 +115,8 @@ class ChampionONNXExtractor:
         repnet_path: str | Path = DEFAULT_REPNET_ONNX,
         l2cs_path: str | Path = DEFAULT_L2CS_ONNX,
     ) -> None:
+        import onnxruntime as ort
+
         self.yolo = YOLO(str(yolo_path), task="pose")
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL

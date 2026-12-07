@@ -148,6 +148,28 @@
   .stage video, .stage canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
   .stage canvas { position: absolute; inset: 0; pointer-events: none; }
   .stage-placeholder { color: #8BA3AA; font-size: 0.86rem; text-align: center; padding: 16px; position: absolute; }
+  .cam-timer-overlay {
+    display: none;
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 3;
+    background: rgba(19, 38, 43, 0.82);
+    color: #FFFFFF;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    align-items: center;
+    gap: 6px;
+  }
+  .rec-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #EF4444;
+    animation: recBlink 1s ease-in-out infinite;
+  }
+  @keyframes recBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 
   .card-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .status-msg { margin-top: 10px; font-size: 0.84rem; color: var(--muted); min-height: 20px; }
@@ -299,10 +321,17 @@
           <h2>Live Webcam Capture</h2>
           <p class="desc">Run real-time multi-person head pose and gaze monitoring directly in memory.</p>
         </div>
-        <span id="camTag" class="pill badge-normal">IDLE</span>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span id="camTimerPill" class="pill">00:00 / 00:{{ "%02d" | format(max_video_sec) }}</span>
+          <span id="camTag" class="pill badge-normal">IDLE</span>
+        </div>
       </div>
 
       <div class="stage">
+        <div id="camTimerOverlay" class="cam-timer-overlay">
+          <span class="rec-dot"></span>
+          <span id="camTimerText">00:00 / 00:{{ "%02d" | format(max_video_sec) }}</span>
+        </div>
         <span id="camPlaceholder" class="stage-placeholder">Webcam preview inactive</span>
         <video id="webcam" autoplay playsinline muted></video>
         <canvas id="overlay"></canvas>
@@ -311,9 +340,22 @@
       <div>
         <div class="card-actions">
           <button id="startCam" class="btn btn-primary" {% if not ready %}disabled{% endif %}>Start Webcam</button>
-          <button id="stopCam" class="btn btn-outline" disabled>Stop</button>
+          <button id="stopCam" class="btn btn-outline" disabled>Stop &amp; Generate Report</button>
         </div>
-        <div id="camInfo" class="status-msg">Click Start Webcam to begin live detection.</div>
+        <div class="progress-wrap" id="camProgressWrap">
+          <div class="progress-head">
+            <span id="camProgressStage">Recording...</span>
+            <span id="camProgressPct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="camProgressFill"></div>
+          </div>
+        </div>
+        <div class="done-banner" id="camDoneBanner">
+          <span>Output is ready in Session Overview</span>
+          <a id="camOpenOverviewLink" href="/session" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.8rem;">Open Session Overview &rarr;</a>
+        </div>
+        <div id="camInfo" class="status-msg">Click Start Webcam to begin live detection (auto-stops at {{ max_video_sec }}s).</div>
       </div>
     </div>
   </div>
@@ -494,8 +536,100 @@
   const camTag = document.getElementById("camTag");
   const camInfo = document.getElementById("camInfo");
   const camPlaceholder = document.getElementById("camPlaceholder");
+  const camTimerPill = document.getElementById("camTimerPill");
+  const camTimerOverlay = document.getElementById("camTimerOverlay");
+  const camTimerText = document.getElementById("camTimerText");
+  const camProgressWrap = document.getElementById("camProgressWrap");
+  const camProgressStage = document.getElementById("camProgressStage");
+  const camProgressPct = document.getElementById("camProgressPct");
+  const camProgressFill = document.getElementById("camProgressFill");
+  const camDoneBanner = document.getElementById("camDoneBanner");
+  const camOpenOverviewLink = document.getElementById("camOpenOverviewLink");
 
-  let stream = null, timer = null, busy = false;
+  const MAX_CAM_SEC = {{ max_video_sec }};
+  let stream = null, frameTimer = null, clockTimer = null, busy = false;
+  let mediaRecorder = null, recordedChunks = [], camStartMs = 0;
+
+  function fmtSec(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const mm = String(Math.floor(s / 60)).padStart(2, "0");
+    const ss = String(s % 60).padStart(2, "0");
+    return `${mm}:${ss}`;
+  }
+
+  function updateCamTimerUI(elapsedSec) {
+    const clamped = Math.min(MAX_CAM_SEC, Math.floor(elapsedSec));
+    const txt = `${fmtSec(clamped)} / ${fmtSec(MAX_CAM_SEC)}`;
+    camTimerPill.textContent = txt;
+    camTimerText.textContent = txt;
+    const pct = Math.min(100, Math.round((clamped / MAX_CAM_SEC) * 100));
+    camProgressFill.classList.remove("done");
+    camProgressFill.style.width = pct + "%";
+    camProgressPct.textContent = pct + "%";
+    camProgressStage.textContent = `Capturing live webcam (${clamped}s / ${MAX_CAM_SEC}s)...`;
+  }
+
+  async function analyzeRecordedBlob(blob) {
+    camProgressWrap.style.display = "block";
+    camProgressFill.classList.remove("done");
+    camProgressFill.style.width = "5%";
+    camProgressPct.textContent = "5%";
+    camProgressStage.textContent = "Uploading captured clip for full report...";
+    camInfo.textContent = "";
+
+    try {
+      const fd = new FormData();
+      fd.append("video", blob, "webcam_capture.webm");
+      fd.append("async", "1");
+      const res = await fetch("/analyze_video", { method: "POST", body: fd });
+      const startData = await res.json();
+      if (!res.ok) {
+        camProgressWrap.style.display = "none";
+        camInfo.className = "status-msg error";
+        camInfo.textContent = startData.error || "Failed to analyze webcam capture.";
+        startBtn.disabled = false;
+        return;
+      }
+
+      const poll = setInterval(async () => {
+        try {
+          const sr = await fetch(startData.status_url);
+          const st = await sr.json();
+          const pct = Math.max(0, Math.min(100, Number(st.progress || 0)));
+          camProgressFill.style.width = pct + "%";
+          camProgressPct.textContent = pct + "%";
+          camProgressStage.textContent = st.stage || "Processing webcam capture...";
+
+          if (st.status === "completed") {
+            clearInterval(poll);
+            camProgressFill.classList.add("done");
+            camOpenOverviewLink.href = st.results_url;
+            camDoneBanner.style.display = "flex";
+            setNavJobLinks(st.results_url, st.timeline_url);
+            startBtn.disabled = false;
+            setTimeout(() => { window.location.href = st.results_url; }, 1200);
+          } else if (st.status === "error") {
+            clearInterval(poll);
+            camProgressWrap.style.display = "none";
+            camInfo.className = "status-msg error";
+            camInfo.textContent = st.error || "Webcam analysis failed.";
+            startBtn.disabled = false;
+          }
+        } catch (err) {
+          clearInterval(poll);
+          camProgressWrap.style.display = "none";
+          camInfo.className = "status-msg error";
+          camInfo.textContent = "Progress check failed: " + err.message;
+          startBtn.disabled = false;
+        }
+      }, 500);
+    } catch (err) {
+      camProgressWrap.style.display = "none";
+      camInfo.className = "status-msg error";
+      camInfo.textContent = "Upload error: " + err.message;
+      startBtn.disabled = false;
+    }
+  }
 
   async function sendFrame() {
     if (busy || !video.videoWidth) return;
@@ -529,9 +663,30 @@
         ctx.font = "bold 15px Segoe UI, sans-serif";
         ctx.fillText(`${p.person_id} · ${p.label.toUpperCase()} (${p.movement})`, x1 * overlay.width, Math.max(20, y1 * overlay.height - 8));
       }
-      camInfo.textContent = `Tracking ${persons.length} person(s) in frame.`;
+      camInfo.textContent = `Tracking ${persons.length} person(s) live.`;
     } finally {
       busy = false;
+    }
+  }
+
+  function stopWebcam() {
+    if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
+    if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+    stopBtn.disabled = true;
+    camTimerOverlay.style.display = "none";
+    camTag.textContent = "PROCESSING";
+    camTag.className = "pill";
+
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      mediaRecorder.stop();
+    } else {
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      video.srcObject = null;
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      camPlaceholder.style.display = "block";
+      startBtn.disabled = false;
+      camTag.textContent = "IDLE";
+      camTag.className = "pill badge-normal";
     }
   }
 
@@ -540,32 +695,57 @@
       await fetch("/reset_session", { method: "POST" });
       doneBanner.style.display = "none";
       progressWrap.style.display = "none";
+      camDoneBanner.style.display = "none";
       setNavJobLinks("/session", "/timeline");
+
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       video.srcObject = stream;
       camPlaceholder.style.display = "none";
+      camTimerOverlay.style.display = "inline-flex";
+      camProgressWrap.style.display = "block";
       startBtn.disabled = true;
       stopBtn.disabled = false;
       camTag.textContent = "LIVE";
       camTag.className = "pill badge-normal";
-      timer = setInterval(sendFrame, 1200);
+      camInfo.className = "status-msg";
+      camInfo.textContent = "Live webcam active...";
+
+      recordedChunks = [];
+      if (typeof MediaRecorder !== "undefined") {
+        const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp8") ? "video/webm;codecs=vp8" : "video/webm";
+        mediaRecorder = new MediaRecorder(stream, { mimeType: mime });
+        mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+        mediaRecorder.onstop = () => {
+          if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+          video.srcObject = null;
+          ctx.clearRect(0, 0, overlay.width, overlay.height);
+          camPlaceholder.style.display = "block";
+          camTag.textContent = "IDLE";
+          camTag.className = "pill badge-normal";
+          if (recordedChunks.length > 0) {
+            const blob = new Blob(recordedChunks, { type: "video/webm" });
+            analyzeRecordedBlob(blob);
+          } else {
+            startBtn.disabled = false;
+          }
+        };
+        mediaRecorder.start(500);
+      }
+
+      camStartMs = Date.now();
+      updateCamTimerUI(0);
+      clockTimer = setInterval(() => {
+        const elapsed = (Date.now() - camStartMs) / 1000.0;
+        updateCamTimerUI(elapsed);
+        if (elapsed >= MAX_CAM_SEC) stopWebcam();
+      }, 250);
+      frameTimer = setInterval(sendFrame, 1200);
     } catch (err) {
       camInfo.className = "status-msg error";
       camInfo.textContent = "Webcam permission denied or unavailable.";
     }
   };
 
-  stopBtn.onclick = () => {
-    if (timer) clearInterval(timer);
-    if (stream) stream.getTracks().forEach(t => t.stop());
-    video.srcObject = null;
-    ctx.clearRect(0, 0, overlay.width, overlay.height);
-    camPlaceholder.style.display = "block";
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
-    camTag.textContent = "IDLE";
-    camTag.className = "pill badge-normal";
-    camInfo.textContent = "Webcam stopped.";
-  };
+  stopBtn.onclick = stopWebcam;
 </script>
 {% endblock %}

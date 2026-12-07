@@ -1,0 +1,4 @@
+video,start_sec,end_sec,label
+clip1.mp4,0,10,normal
+clip1.mp4,10,15,looking_away
+clip1.mp4,15,20,normal

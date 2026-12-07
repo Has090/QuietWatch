@@ -80,3 +80,18 @@ def test_evaluation_gate_pass_and_fail():
     bad, reasons = evaluate_gate({"f1": 0.80, "false_positive_rate": 0.25, "latency_ms": 400}, gate_cfg)
     assert not bad
     assert len(reasons) == 3
+
+
+def test_eval_videos_true_label_lookup():
+    import pandas as pd
+    from src.eval_videos import true_label_at
+
+    truth = pd.DataFrame(
+        [
+            {"video": "c.mp4", "start_sec": 0, "end_sec": 10, "label": "normal"},
+            {"video": "c.mp4", "start_sec": 10, "end_sec": 15, "label": "looking_away"},
+        ]
+    )
+    assert true_label_at(truth, 5.0) == "normal"
+    assert true_label_at(truth, 12.5) == "flagged"
+    assert true_label_at(truth, 18.0) == "normal"
